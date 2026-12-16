@@ -1,0 +1,21 @@
+{
+  "name": "New Light City Church",
+  "short_name": "New Light City",
+  "description": "Encounter God, find family, discover purpose, and make a difference in Bustos, Bulacan.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0b0b",
+  "theme_color": "#f7941d",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "48x48",
+      "type": "image/png"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

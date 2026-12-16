@@ -1,0 +1,817 @@
+@import "tailwindcss";
+
+@theme {
+  /* Unified Modern Sans Typeface — Manrope */
+  --font-sans: "Manrope Variable", "Manrope", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Manrope Variable", "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Exact Brand Color Palette — 100% Preserved */
+  --color-brand: #f7941d;
+  --color-brand-hover: #ffb14a;
+  --color-ink: #111111;
+  --color-noir: #090909;
+  --color-footer: #070707;
+  --color-cream: #f4efe5;
+  --color-paper: #fffdf8;
+  --color-muted: #696969;
+  --color-card-dark: #171717;
+  --color-card-dark-hover: #1f1f1f;
+  --color-card-sermon: #161616;
+  --color-live: #ff3b30;
+
+  --shadow-nlc: 0 24px 64px rgba(17, 17, 17, 0.12);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #090909;
+    color: #111111;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.lenis,
+  html.lenis body {
+    height: auto;
+    scroll-behavior: auto;
+  }
+
+  body {
+    margin: 0;
+    background-color: #fffdf8;
+    color: #111111;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  body.modal-open {
+    overflow: hidden;
+  }
+
+  ::selection {
+    background-color: #f7941d;
+    color: #111111;
+  }
+
+  :focus-visible {
+    outline: 2px solid #f7941d;
+    outline-offset: 3px;
+  }
+}
+
+/* Layered Grain Texture & Minimal Light-Ray Geometry */
+@layer components {
+  .nlc-grain {
+    position: relative;
+  }
+
+  .nlc-grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 30;
+    opacity: 0.028;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.84' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-repeat: repeat;
+    background-size: 180px 180px;
+  }
+
+  /* Subtle Architectural Light-Ray Geometry (Zero Neon Glows) */
+  .nlc-light-rays-dark {
+    background-image: repeating-linear-gradient(
+      118deg,
+      rgba(247, 148, 29, 0.045) 0px,
+      rgba(247, 148, 29, 0.045) 1px,
+      transparent 1px,
+      transparent 96px
+    );
+  }
+
+  .nlc-light-rays-light {
+    background-image: repeating-linear-gradient(
+      118deg,
+      rgba(17, 17, 17, 0.032) 0px,
+      rgba(17, 17, 17, 0.032) 1px,
+      transparent 1px,
+      transparent 104px
+    );
+  }
+
+  /* Editorial Typography Hierarchy (Consistent Manrope 400-800) */
+  .nlc-eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+  }
+
+  .nlc-hero-title {
+    font-family: var(--font-sans);
+    font-size: clamp(4.1rem, 10.6vw, 10.2rem);
+    line-height: 0.84;
+    letter-spacing: -0.055em;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  @media (max-width: 700px) {
+    .nlc-hero-title {
+      font-size: clamp(3.35rem, 16vw, 5.2rem);
+      line-height: 0.87;
+      letter-spacing: -0.045em;
+    }
+  }
+
+  .nlc-section-title {
+    font-family: var(--font-sans);
+    font-size: clamp(2.35rem, 5.2vw, 4.85rem);
+    line-height: 0.96;
+    letter-spacing: -0.045em;
+    font-weight: 800;
+  }
+
+  .nlc-mission-title {
+    font-family: var(--font-sans);
+    font-size: clamp(2.15rem, 4.4vw, 4.25rem);
+    line-height: 1.04;
+    letter-spacing: -0.04em;
+    font-weight: 800;
+  }
+
+  .nlc-lead {
+    font-size: clamp(1rem, 1.3vw, 1.14rem);
+    line-height: 1.68;
+    font-weight: 400;
+  }
+
+  /* Selective Outlined Display Typography */
+  .nlc-outline-white {
+    -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.88);
+    color: transparent;
+  }
+
+  .nlc-outline-ink {
+    -webkit-text-stroke: 1.5px rgba(17, 17, 17, 0.82);
+    color: transparent;
+  }
+
+  .nlc-watermark-dark {
+    -webkit-text-stroke: 1px rgba(17, 17, 17, 0.11);
+    color: transparent;
+  }
+
+  .nlc-watermark-light {
+    -webkit-text-stroke: 1px rgba(255, 255, 255, 0.1);
+    color: transparent;
+  }
+
+  /* Distinctive Agency Rectangular / Micro-Rounded Button System */
+  .nlc-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    overflow: hidden;
+    border-radius: 4px;
+    padding: 0.95rem 1.6rem;
+    font-family: var(--font-sans);
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      color 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.18s ease;
+  }
+
+  .nlc-btn > * {
+    position: relative;
+    z-index: 2;
+  }
+
+  .nlc-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    transform: translateX(-102%);
+    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .nlc-btn:hover::before,
+  .nlc-btn:focus-visible::before {
+    transform: translateX(0);
+  }
+
+  .nlc-btn:active {
+    transform: scale(0.98);
+  }
+
+  .nlc-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .nlc-btn .nlc-arrow {
+    display: inline-block;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .nlc-btn:hover .nlc-arrow {
+    transform: translateX(4px);
+  }
+
+  .nlc-btn:hover .nlc-arrow-diag {
+    transform: translate(3px, -3px);
+  }
+
+  /* Variant: Brand Orange -> Deep Ink Slide */
+  .nlc-btn-primary {
+    background-color: #f7941d;
+    color: #111111;
+    border: 1px solid #f7941d;
+  }
+
+  .nlc-btn-primary::before {
+    background-color: #ffffff;
+  }
+
+  .nlc-btn-primary:hover {
+    color: #111111;
+    border-color: #ffffff;
+  }
+
+  /* Variant: Brand Orange on Light Surfaces -> Deep Ink Slide */
+  .nlc-btn-primary-darkhover {
+    background-color: #f7941d;
+    color: #111111;
+    border: 1px solid #f7941d;
+  }
+
+  .nlc-btn-primary-darkhover::before {
+    background-color: #111111;
+  }
+
+  .nlc-btn-primary-darkhover:hover {
+    color: #ffffff;
+    border-color: #111111;
+  }
+
+  /* Variant: Solid Ink -> Brand Orange Slide */
+  .nlc-btn-dark {
+    background-color: #111111;
+    color: #ffffff;
+    border: 1px solid #111111;
+  }
+
+  .nlc-btn-dark::before {
+    background-color: #f7941d;
+  }
+
+  .nlc-btn-dark:hover {
+    color: #111111;
+    border-color: #f7941d;
+  }
+
+  /* Variant: Outline on Dark Canvas -> White Slide */
+  .nlc-btn-outline-light {
+    background-color: rgba(9, 9, 9, 0.35);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    backdrop-filter: blur(8px);
+  }
+
+  .nlc-btn-outline-light::before {
+    background-color: #ffffff;
+  }
+
+  .nlc-btn-outline-light:hover {
+    color: #111111;
+    border-color: #ffffff;
+  }
+
+  /* Variant: Outline on Light Canvas -> Ink Slide */
+  .nlc-btn-outline-dark {
+    background-color: transparent;
+    color: #111111;
+    border: 1px solid rgba(17, 17, 17, 0.28);
+  }
+
+  .nlc-btn-outline-dark::before {
+    background-color: #111111;
+  }
+
+  .nlc-btn-outline-dark:hover {
+    color: #ffffff;
+    border-color: #111111;
+  }
+
+  .nlc-btn-sm {
+    padding: 0.68rem 1.15rem;
+    font-size: 0.74rem;
+  }
+}
+
+/* Improved Hero Photo Visibility (Balanced Editorial Contrast) */
+.nlc-hero-scrim {
+  background:
+    linear-gradient(96deg, rgba(9, 9, 9, 0.86) 0%, rgba(9, 9, 9, 0.56) 44%, rgba(9, 9, 9, 0.22) 100%),
+    linear-gradient(0deg, rgba(9, 9, 9, 0.84) 0%, rgba(9, 9, 9, 0.08) 46%, rgba(9, 9, 9, 0.42) 100%);
+}
+
+/* Scroll-Driven Animated Thin Orange Connecting Lines */
+.nlc-line-x {
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.is-visible .nlc-line-x,
+.nlc-line-x.is-visible {
+  transform: scaleX(1);
+}
+
+.nlc-line-y {
+  transform-origin: top center;
+  transform: scaleY(0);
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.is-visible .nlc-line-y,
+.nlc-line-y.is-visible {
+  transform: scaleY(1);
+}
+
+/* Masked Typography Reveal */
+.nlc-mask {
+  overflow: hidden;
+}
+
+.nlc-mask-item {
+  display: block;
+  transform: translateY(108%);
+  opacity: 0;
+  transition:
+    transform 0.82s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.65s ease;
+}
+
+.is-visible .nlc-mask-item,
+.nlc-mask-item.is-revealed {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+/* Immediate Hero Staggered Entrance */
+@keyframes nlcHeroMaskIn {
+  from {
+    transform: translateY(106%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes nlcFadeUpIn {
+  from {
+    transform: translateY(18px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.nlc-hero-reveal-1 {
+  animation: nlcHeroMaskIn 0.82s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+.nlc-hero-reveal-2 {
+  animation: nlcHeroMaskIn 0.82s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+.nlc-hero-reveal-3 {
+  animation: nlcFadeUpIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both;
+}
+.nlc-hero-reveal-4 {
+  animation: nlcFadeUpIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) 0.38s both;
+}
+
+/* Refined Section & Image Reveals */
+.nlc-reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nlc-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.nlc-img-reveal {
+  clip-path: inset(8% 0 0 0);
+  opacity: 0.15;
+  transform: scale(1.04);
+  transition:
+    clip-path 0.88s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.75s ease,
+    transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.is-visible .nlc-img-reveal,
+.nlc-img-reveal.is-visible {
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Smooth CSS Grid Accordion Transition */
+.nlc-accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nlc-accordion-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.nlc-accordion-inner {
+  overflow: hidden;
+}
+
+/* Pulsing Live Dot */
+@keyframes nlcLivePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(255, 59, 48, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 48, 0);
+  }
+}
+
+.nlc-live-dot {
+  animation: nlcLivePulse 2.2s ease-out infinite;
+}
+
+/* Event Ticket Semicircular Stub Notches */
+.nlc-ticket-notch-top,
+.nlc-ticket-notch-bottom {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: #f7941d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nlc-reveal,
+  .nlc-mask-item,
+  .nlc-img-reveal,
+  .nlc-line-x,
+  .nlc-line-y {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    transition: none !important;
+  }
+  .nlc-hero-reveal-1,
+  .nlc-hero-reveal-2,
+  .nlc-hero-reveal-3,
+  .nlc-hero-reveal-4,
+  .nlc-live-dot {
+    animation: none !important;
+  }
+  .nlc-btn::before,
+  .nlc-accordion-grid {
+    transition: none !important;
+  }
+}
+
+/* ============================================================================
+ * SCOPED ADMIN PORTALS LIGHT & DARK THEME (/admin, /admin/website, /admin/lifeclass)
+ * Never affects the public church website (/)
+ * ========================================================================== */
+.nlc-admin-shell {
+  color-scheme: dark;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] {
+  color-scheme: light;
+  background-color: #f4efe5;
+  color: #111111;
+}
+
+/* Brand logo badge framing in Light Mode for crisp orange/white legibility */
+.nlc-admin-shell[data-admin-theme="light"] .nlc-admin-logo-wrap {
+  background-color: #111111;
+  padding: 0.25rem;
+  border-radius: 4px;
+}
+
+/* Header & Sidebar Surfaces */
+.nlc-admin-shell[data-admin-theme="light"] header,
+.nlc-admin-shell[data-admin-theme="light"] .nlc-admin-sidebar {
+  background-color: rgba(255, 253, 248, 0.96);
+  border-color: #e2dacb;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#070707\] {
+  background-color: #f4efe5;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#111111\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#121212\] {
+  background-color: #fffdf8;
+  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.045);
+}
+
+/* Highlighted / Active Cohort, Form & Drawer Surfaces */
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#15120d\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#16130e\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#161310\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#14120e\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#1a140c\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#12100d\],
+.nlc-admin-shell[data-admin-theme="light"] .bg-\[\#120f0b\] {
+  background-color: #fff7ea;
+  box-shadow: 0 1px 3px rgba(247, 148, 29, 0.09);
+}
+
+/* Recessed Boxes & Table Headers */
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/35,
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/40,
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/45,
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/50,
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/55,
+.nlc-admin-shell[data-admin-theme="light"] .bg-black\/60 {
+  background-color: #f3ede1;
+}
+
+/* Form Controls: Inputs, Textareas & Selects */
+.nlc-admin-shell[data-admin-theme="light"] input:not([type="checkbox"]):not([type="radio"]),
+.nlc-admin-shell[data-admin-theme="light"] textarea,
+.nlc-admin-shell[data-admin-theme="light"] select {
+  background-color: #ffffff;
+  color: #111111;
+  border-color: #d4cab8;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] input::placeholder,
+.nlc-admin-shell[data-admin-theme="light"] textarea::placeholder {
+  color: #8c8477;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] select option {
+  background-color: #ffffff;
+  color: #111111;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] input:focus,
+.nlc-admin-shell[data-admin-theme="light"] textarea:focus,
+.nlc-admin-shell[data-admin-theme="light"] select:focus {
+  border-color: #f7941d;
+}
+
+/* Subtle Neutrals & Hover Fills */
+.nlc-admin-shell[data-admin-theme="light"] .bg-white\/10 {
+  background-color: rgba(17, 17, 17, 0.065);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-white\/8 {
+  background-color: rgba(17, 17, 17, 0.05);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-white\/5 {
+  background-color: rgba(17, 17, 17, 0.035);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-white\/\[0\.02\]:hover {
+  background-color: rgba(17, 17, 17, 0.028);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-white\/15:hover {
+  background-color: rgba(17, 17, 17, 0.11);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-white\/8:hover {
+  background-color: rgba(17, 17, 17, 0.06);
+}
+
+/* Borders & Dividers */
+.nlc-admin-shell[data-admin-theme="light"] .border-white\/10,
+.nlc-admin-shell[data-admin-theme="light"] .border-white\/8 {
+  border-color: #e3dccf;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .border-white\/12,
+.nlc-admin-shell[data-admin-theme="light"] .border-white\/15 {
+  border-color: #d5ccbc;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:border-white\/25:hover {
+  border-color: #bcb19f;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .divide-white\/10 > :not(:last-child),
+.nlc-admin-shell[data-admin-theme="light"] .divide-white\/8 > :not(:last-child) {
+  border-color: #e6dfd2;
+}
+
+/* Typography Contrast Hierarchy */
+.nlc-admin-shell[data-admin-theme="light"] .text-white {
+  color: #111111;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/85,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/80 {
+  color: #24211c;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/75,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/70 {
+  color: #3c3730;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/65,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/60 {
+  color: #544e45;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/55,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/50 {
+  color: #696257;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/45,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/40,
+.nlc-admin-shell[data-admin-theme="light"] .text-white\/35 {
+  color: #7c7569;
+}
+
+/* Brand & Accent Contrast (WCAG AA on Ivory/Paper) */
+.nlc-admin-shell[data-admin-theme="light"] .text-brand {
+  color: #b85d00;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] h1 .text-brand {
+  color: #d66e00;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-brand {
+  background-color: #f7941d;
+  color: #111111;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-brand-hover:hover {
+  background-color: #ffb14a;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-brand:hover {
+  background-color: #f7941d;
+  color: #111111;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:text-brand:hover {
+  color: #b85d00;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:text-white:hover {
+  color: #111111;
+}
+
+/* Semantic Status & Role Badges (Emerald, Sky, Rose, Amber, Red) */
+.nlc-admin-shell[data-admin-theme="light"] .text-emerald-300 {
+  color: #047857;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-sky-300 {
+  color: #0369a1;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-rose-300 {
+  color: #be123c;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-violet-300 {
+  color: #6d28d9;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-amber-300 {
+  color: #b45309;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .text-red-300,
+.nlc-admin-shell[data-admin-theme="light"] .text-red-400 {
+  color: #b91c1c;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-red-500\/80:hover {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:text-red-300:hover {
+  color: #b91c1c;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:text-amber-300:hover {
+  color: #b45309;
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-emerald-500\/8,
+.nlc-admin-shell[data-admin-theme="light"] .bg-emerald-500\/10,
+.nlc-admin-shell[data-admin-theme="light"] .bg-emerald-500\/15,
+.nlc-admin-shell[data-admin-theme="light"] .bg-emerald-500\/20 {
+  background-color: rgba(16, 185, 129, 0.12);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-emerald-500\/25:hover,
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-emerald-500\/30:hover {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-sky-500\/12,
+.nlc-admin-shell[data-admin-theme="light"] .bg-sky-500\/15,
+.nlc-admin-shell[data-admin-theme="light"] .bg-sky-500\/20 {
+  background-color: rgba(14, 165, 233, 0.12);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-rose-500\/12,
+.nlc-admin-shell[data-admin-theme="light"] .bg-rose-500\/15 {
+  background-color: rgba(244, 63, 94, 0.12);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-violet-500\/12,
+.nlc-admin-shell[data-admin-theme="light"] .bg-violet-500\/15 {
+  background-color: rgba(139, 92, 246, 0.12);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .border-violet-400\/35,
+.nlc-admin-shell[data-admin-theme="light"] .border-violet-400\/40 {
+  border-color: rgba(124, 58, 237, 0.38);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-amber-500\/15,
+.nlc-admin-shell[data-admin-theme="light"] .bg-amber-500\/20 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-red-500\/10,
+.nlc-admin-shell[data-admin-theme="light"] .bg-red-500\/15,
+.nlc-admin-shell[data-admin-theme="light"] .bg-red-500\/20 {
+  background-color: rgba(239, 68, 68, 0.1);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-red-500\/15:hover {
+  background-color: rgba(239, 68, 68, 0.12);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .hover\:bg-red-500\/25:hover {
+  background-color: rgba(239, 68, 68, 0.18);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .nlc-action-menu-popover {
+  background-color: #fffdf8;
+  border-color: #d5ccbc;
+  box-shadow:
+    0 14px 32px rgba(17, 17, 17, 0.14),
+    0 2px 6px rgba(17, 17, 17, 0.06);
+}
+
+.nlc-admin-shell[data-admin-theme="light"] .bg-brand\/10,
+.nlc-admin-shell[data-admin-theme="light"] .bg-brand\/15,
+.nlc-admin-shell[data-admin-theme="light"] .bg-brand\/20 {
+  background-color: rgba(247, 148, 29, 0.14);
+}
+
+/* Solid Crimson Danger CTA (always crisp white ink in BOTH Dark and Light Mode) */
+.nlc-admin-shell .nlc-admin-btn-danger {
+  background-color: #dc2626;
+  color: #ffffff;
+  border: 1px solid #dc2626;
+}
+
+.nlc-admin-shell .nlc-admin-btn-danger:hover:not(:disabled) {
+  background-color: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
