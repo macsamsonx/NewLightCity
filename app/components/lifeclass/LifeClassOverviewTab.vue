@@ -5,10 +5,12 @@ import {
   type LifeClassBatch,
   type LifeClassOverviewPayload,
 } from '../../../shared/types/admin'
+import LifeClassNavIcon from './LifeClassNavIcon.vue'
 
 const props = defineProps<{
   overview: LifeClassOverviewPayload | null
   activeBatchId: number | null
+  currentWeek: number
   userName: string
   userRole: AdminRole
   canManageBatches: boolean
@@ -16,6 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'select-batch': [batchId: number]
+  'open-student': [studentId: number]
   'open-tab': [tab: 'batches' | 'students' | 'attendance' | 'activities' | 'curriculum']
   refresh: []
   notice: [payload: { type: 'success' | 'error'; text: string }]
@@ -52,10 +55,89 @@ const otherBatches = computed(() => {
   return list.filter((b) => b.id !== currentBatch.value!.id)
 })
 
-const attentionForBatch = computed(() => {
-  const items = props.overview?.attentionItems || []
-  if (!currentBatch.value) return items
-  return items.filter((i) => i.batchId === currentBatch.value!.id)
+const ATTENTION_LIMIT = 5
+const showAllAttention = ref(false)
+watch(
+  () => props.activeBatchId,
+  () => {
+    showAllAttention.value = false
+  },
+)
+
+// Students with the most things to follow up come first.
+const attentionForBatch = computed(() =>
+  (props.overview?.attentionItems || [])
+    .filter((i) => !currentBatch.value || i.batchId === currentBatch.value.id)
+    .sort((a, b) => b.reasons.length - a.reasons.length),
+)
+const shownAttention = computed(() =>
+  showAllAttention.value
+    ? attentionForBatch.value
+    : attentionForBatch.value.slice(0, ATTENTION_LIMIT),
+)
+
+const classProgress = computed(() => {
+  const b = currentBatch.value
+  if (!b) return ''
+  const today = lifeclassTodayIso()
+  if (b.startDate > today) return `Starts ${formatLifeclassDate(b.startDate)}`
+  if (b.graduationDate && b.graduationDate < today) {
+    return `Finished ${formatLifeclassDate(b.graduationDate)}`
+  }
+  return `Week ${props.currentWeek} of 9`
+})
+
+const journey = computed(() => {
+  const b = currentBatch.value
+  if (!b) return []
+  return [
+    {
+      title: 'Pre-Encounter',
+      detail: 'Weeks 1–4',
+      date: `Starts ${formatLifeclassDate(b.startDate)}`,
+    },
+    {
+      title: 'Encounter Weekend',
+      detail: 'Date of New Birth',
+      date: formatLifeclassDate(b.encounterDate),
+    },
+    {
+      title: 'Graduation & Baptism',
+      detail: 'After Weeks 5–9',
+      date: formatLifeclassDate(b.graduationDate),
+    },
+  ]
+})
+
+const summaryItems = computed(() => {
+  const b = currentBatch.value
+  if (!b) return []
+  const total = b.studentCount ?? 0
+  const rate = currentAttendanceRate.value
+  return [
+    { label: 'Students', value: String(total), of: '', detail: 'Enrolled', class: 'text-white' },
+    {
+      label: 'Attendance',
+      value: rate === null ? '–' : `${rate}%`,
+      of: '',
+      detail: rate === null ? 'Not recorded yet' : 'Came to class',
+      class: lifeclassAttendanceTextClass(rate),
+    },
+    {
+      label: 'Encounter',
+      value: String(b.encounterCount ?? 0),
+      of: `of ${total}`,
+      detail: 'Attended',
+      class: (b.encounterCount ?? 0) > 0 ? 'text-emerald-300' : 'text-white',
+    },
+    {
+      label: 'Baptism ready',
+      value: String(b.baptismReadyCount ?? 0),
+      of: `of ${total}`,
+      detail: 'Day 62 checked',
+      class: (b.baptismReadyCount ?? 0) > 0 ? 'text-emerald-300' : 'text-white',
+    },
+  ]
 })
 
 const filteredUpdates = computed(() => {
@@ -74,70 +156,26 @@ const visibleUpdates = computed(() =>
   showAllUpdates.value ? filteredUpdates.value : filteredUpdates.value.slice(0, 5),
 )
 
-const quickActions = computed(() => {
-  if (isPastor.value) {
-    return [
-      {
-        id: 'students' as const,
-        icon: 'students',
-        title: 'View Student Progress',
-        desc: 'Check attendance, grades & follow-up',
-      },
-      {
-        id: 'attendance' as const,
-        icon: 'attendance',
-        title: 'Review Attendance',
-        desc: 'See weekly & Encounter participation',
-      },
-      {
-        id: 'activities' as const,
-        icon: 'workbooks',
-        title: 'Review Workbooks',
-        desc: 'Check weekly 63-day book completion',
-      },
-      {
-        id: 'curriculum' as const,
-        icon: 'book',
-        title: '63-Day Book Guide',
-        desc: 'Browse all 63 daily devotional lessons',
-      },
-    ]
-  }
-
-  return [
-    {
-      id: 'attendance' as const,
-      icon: 'attendance',
-      title: 'Take Attendance',
-      desc: 'Mark who attended class this week',
-    },
-    {
-      id: 'activities' as const,
-      icon: 'workbooks',
-      title: 'Check Workbooks',
-      desc: 'Check off this week’s 7 daily lessons',
-    },
-    {
-      id: 'students' as const,
-      icon: 'students',
-      title: 'Manage Students',
-      desc: 'Add students, see grades & milestones',
-    },
-    props.canManageBatches
-      ? {
-          id: 'batches' as const,
-          icon: 'batches',
-          title: 'Classes & Batches',
-          desc: 'Start a new class or switch batches',
-        }
-      : {
-          id: 'curriculum' as const,
-          icon: 'book',
-          title: '63-Day Book Guide',
-          desc: 'Browse all 63 daily lessons',
-        },
-  ]
-})
+const quickActions = computed(() => [
+  {
+    id: 'attendance' as const,
+    title: isPastor.value ? 'Review Attendance' : 'Take Attendance',
+    desc: isPastor.value ? 'Who came each week' : 'Mark who came to class',
+  },
+  {
+    id: 'activities' as const,
+    title: isPastor.value ? 'Review Workbooks' : 'Check Workbooks',
+    desc: `Week ${props.currentWeek} daily lessons`,
+  },
+  {
+    id: 'students' as const,
+    title: isPastor.value ? 'Student Progress' : 'Manage Students',
+    desc: isPastor.value ? 'Grades and follow-up' : 'Add students, see grades',
+  },
+  props.canManageBatches
+    ? { id: 'batches' as const, title: 'Classes & Batches', desc: 'Start or switch classes' }
+    : { id: 'curriculum' as const, title: '63-Day Book Guide', desc: 'Browse the lessons' },
+])
 
 function handleQuickAction(id: 'students' | 'attendance' | 'activities' | 'batches' | 'curriculum' | 'note') {
   if (id === 'note') {
@@ -176,17 +214,6 @@ async function postUpdate() {
   } finally {
     posting.value = false
   }
-}
-
-function formatFriendlyDate(iso: string | null | undefined): string {
-  if (!iso) return 'Not set'
-  const dt = new Date(`${iso}T00:00:00`)
-  if (Number.isNaN(dt.getTime())) return iso
-  return dt.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
 }
 
 function formatTimestamp(iso: string): string {
@@ -234,254 +261,106 @@ const currentAttendanceRate = computed<number | null>(() => {
   if ((b.attendanceRecordedCount ?? 0) === 0) return null
   return b.attendanceRate ?? 0
 })
-
-function attendanceTextClass(rate: number | null): string {
-  if (rate === null) return 'text-white/55'
-  if (rate >= 80) return 'text-emerald-300'
-  if (rate >= 60) return 'text-amber-300'
-  return 'text-red-300'
-}
-
-function attendanceBadgeClass(rate: number | null): string {
-  if (rate === null) return 'border-white/15 bg-white/8 text-white/55'
-  if (rate >= 80) return 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
-  if (rate >= 60) return 'border-amber-400/45 bg-amber-500/15 text-amber-300'
-  return 'border-red-500/45 bg-red-500/15 text-red-300'
-}
-
-function attendanceBarClass(rate: number | null): string {
-  if (rate === null) return 'bg-white/15'
-  if (rate >= 80) return 'bg-emerald-500'
-  if (rate >= 60) return 'bg-amber-500'
-  return 'bg-red-500'
-}
-
-function attendanceStatusLabel(rate: number | null): string {
-  if (rate === null) return 'No Data'
-  if (rate >= 80) return 'Good'
-  if (rate >= 60) return 'Fair'
-  return 'Low'
-}
 </script>
 
 <template>
-  <div class="space-y-7">
-    <!-- 1. WARM WELCOME BANNER -->
-    <section class="rounded-[6px] border border-brand/35 bg-[#15120d] p-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p class="text-xs font-extrabold uppercase tracking-[0.16em] text-brand">
-            {{ isPastor ? 'Pastoral Oversight' : 'Welcome Back' }}
-          </p>
-          <h2 class="mt-1 text-2xl font-extrabold tracking-tight text-white">
-            Hello, {{ userName }}!
-          </h2>
-          <p class="mt-1.5 max-w-2xl text-sm leading-relaxed text-white/70">
-            <template v-if="currentBatch">
-              You are currently viewing
-              <strong class="text-white">{{ currentBatch.name }}</strong>
-              ({{ currentBatch.meetingSchedule }}).
-              {{
-                isPastor
-                  ? 'Here is how our students are progressing across attendance, workbooks, Encounter, and Water Baptism.'
-                  : 'Choose one of the quick tasks below to take attendance, check workbooks, or manage students.'
-              }}
-            </template>
-            <template v-else>
-              No LifeClass batch has been created yet. Start your first 63-day class to enroll
-              students and track attendance.
-            </template>
-          </p>
-        </div>
+  <div class="space-y-6 lg:space-y-7">
+    <!-- No classes yet: how to start -->
+    <section
+      v-if="!currentBatch"
+      class="rounded-[6px] border border-white/10 bg-[#111111] p-5 sm:p-7"
+    >
+      <h2 class="text-xl font-extrabold tracking-tight text-white">Hello, {{ userName }}!</h2>
+      <template v-if="canManageBatches">
+        <p class="mt-1.5 text-sm text-white/75">Four steps to run your first LifeClass:</p>
+        <ol class="mt-4 list-decimal space-y-1.5 pl-5 text-sm text-white/75">
+          <li><strong class="text-white">Create a class</strong> with its start date and time.</li>
+          <li><strong class="text-white">Add students</strong> and their cell leaders.</li>
+          <li><strong class="text-white">Take attendance</strong> each Sunday.</li>
+          <li><strong class="text-white">Check workbooks</strong> every week.</li>
+        </ol>
+        <button
+          type="button"
+          class="mt-5 h-12 rounded-[4px] bg-brand px-5 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
+          @click="emit('open-tab', 'batches')"
+        >
+          Create your first class
+        </button>
+      </template>
+      <p v-else class="mt-1.5 text-sm text-white/75">
+        No class has been created yet. A LifeClass Admin can create one.
+      </p>
+    </section>
 
-        <div v-if="currentBatch" class="flex flex-wrap items-center gap-2">
+    <template v-else>
+      <section>
+        <h2 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+          Hello, {{ userName }}!
+        </h2>
+        <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-white/65">
+          <strong class="font-extrabold text-white">{{ classProgress }}</strong>
+          <span>{{ currentBatch.meetingSchedule }}</span>
           <span
+            v-if="currentBatch.status !== 'active'"
             :class="[
-              'rounded-[4px] border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-[0.12em]',
+              'rounded-[4px] border px-2 py-0.5 text-[11px] font-extrabold capitalize',
               batchStatusClass(currentBatch.status),
             ]"
           >
             {{ currentBatch.status }}
           </span>
+        </p>
+
+        <!-- Main tasks -->
+        <div class="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <button
+            v-for="(act, idx) in quickActions"
+            :key="act.id"
             type="button"
-            class="rounded-[4px] border border-white/15 bg-black/40 px-3 py-1.5 text-xs font-bold text-white/80 hover:border-brand hover:text-brand cursor-pointer"
-            @click="emit('open-tab', 'batches')"
+            :class="[
+              'min-h-28 flex-col justify-between gap-3 rounded-[6px] border p-3.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:p-4',
+              idx === 0
+                ? 'border-brand bg-brand text-ink hover:bg-brand-hover'
+                : 'border-white/10 bg-[#111111] text-white hover:border-white/25',
+              idx < 2 ? 'flex' : 'hidden lg:flex',
+            ]"
+            @click="handleQuickAction(act.id)"
           >
-            All Classes ({{ overview?.batches.length || 0 }})
+            <LifeClassNavIcon
+              :name="act.id"
+              :class="['h-6 w-6', idx === 0 ? '' : 'text-brand']"
+            />
+            <span>
+              <span class="block text-[15px] font-extrabold leading-tight">{{ act.title }}</span>
+              <span :class="['mt-1 block text-xs', idx === 0 ? '' : 'text-white/65']">
+                {{ act.desc }}
+              </span>
+            </span>
           </button>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- 2. "WHAT WOULD YOU LIKE TO DO?" — 4 BIG 1-CLICK ACTION CARDS -->
-    <section class="space-y-3">
-      <h3 class="text-xs font-extrabold uppercase tracking-[0.16em] text-white/55">
-        What would you like to do today?
-      </h3>
-      <div class="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-        <button
-          v-for="act in quickActions"
-          :key="act.id"
-          type="button"
-          class="group flex items-start gap-3.5 rounded-[6px] border border-white/10 bg-[#111111] p-4 text-left transition hover:border-brand cursor-pointer"
-          @click="handleQuickAction(act.id)"
-        >
-          <span
-            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[5px] border border-brand/35 bg-brand/15 text-brand transition group-hover:bg-brand group-hover:text-ink"
-            aria-hidden="true"
-          >
-            <svg v-if="act.icon === 'attendance'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-              <path d="m9 14 2 2 4-4" />
-            </svg>
-            <svg v-else-if="act.icon === 'workbooks'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
-              <path d="m9 12 2 2 4-4" />
-            </svg>
-            <svg v-else-if="act.icon === 'students'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <line x1="19" x2="19" y1="8" y2="14" />
-              <line x1="22" x2="16" y1="11" y2="11" />
-            </svg>
-            <svg v-else-if="act.icon === 'batches'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
-              <line x1="16" x2="16" y1="2" y2="6" />
-              <line x1="8" x2="8" y1="2" y2="6" />
-              <line x1="3" x2="21" y1="10" y2="10" />
-            </svg>
-            <svg v-else-if="act.icon === 'note'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-            <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5">
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-            </svg>
-          </span>
-
-          <div class="min-w-0">
-            <p class="text-sm font-extrabold text-white group-hover:text-brand">
-              {{ act.title }} →
-            </p>
-            <p class="mt-0.5 text-xs leading-snug text-white/55">{{ act.desc }}</p>
-          </div>
-        </button>
-      </div>
-    </section>
-
-    <!-- 3. 4 FRIENDLY PLAIN-ENGLISH SUMMARY CARDS -->
-    <section v-if="currentBatch" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-        <p class="text-xs font-bold text-white/55">Students Enrolled</p>
-        <p class="mt-1.5 text-3xl font-extrabold tracking-tight text-white">
-          {{ currentBatch.studentCount ?? 0 }}
-        </p>
-        <p class="mt-1 text-xs text-white/45">In {{ currentBatch.name }}</p>
-      </div>
-
-      <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-        <div class="flex items-center justify-between gap-2">
-          <p class="text-xs font-bold text-white/55">Class Attendance</p>
-          <span
-            :class="[
-              'rounded-[4px] border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.1em]',
-              attendanceBadgeClass(currentAttendanceRate),
-            ]"
-          >
-            {{ attendanceStatusLabel(currentAttendanceRate) }}
-          </span>
-        </div>
-        <p
-          :class="[
-            'mt-1.5 text-3xl font-extrabold tracking-tight',
-            attendanceTextClass(currentAttendanceRate),
-          ]"
-        >
-          {{ currentAttendanceRate !== null ? `${currentAttendanceRate}%` : '—' }}
-        </p>
-        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-[2px] bg-white/10">
-          <div
-            :class="['h-full transition-all', attendanceBarClass(currentAttendanceRate)]"
-            :style="{ width: `${currentAttendanceRate ?? 0}%` }"
-          />
-        </div>
-        <p class="mt-1.5 text-xs text-white/45">
-          {{ currentAttendanceRate !== null ? 'Average present or late' : 'No sessions recorded yet' }}
-        </p>
-      </div>
-
-      <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-        <p class="text-xs font-bold text-white/55">Encounter Weekend</p>
-        <p
-          :class="[
-            'mt-1.5 text-3xl font-extrabold tracking-tight',
-            (currentBatch.encounterCount ?? 0) > 0 ? 'text-emerald-300' : 'text-white',
-          ]"
-        >
-          {{ currentBatch.encounterCount ?? 0 }}
-          <span class="text-base font-bold text-white/45">
-            / {{ currentBatch.studentCount ?? 0 }}
-          </span>
-        </p>
-        <p class="mt-1 text-xs text-white/45">
-          Scheduled {{ formatFriendlyDate(currentBatch.encounterDate) }}
-        </p>
-      </div>
-
-      <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-        <p class="text-xs font-bold text-white/55">Water Baptism Ready</p>
-        <p
-          :class="[
-            'mt-1.5 text-3xl font-extrabold tracking-tight',
-            (currentBatch.baptismReadyCount ?? 0) > 0 ? 'text-emerald-300' : 'text-white',
-          ]"
-        >
-          {{ currentBatch.baptismReadyCount ?? 0 }}
-          <span class="text-base font-bold text-white/45">
-            / {{ currentBatch.studentCount ?? 0 }}
-          </span>
-        </p>
-        <p class="mt-1 text-xs text-white/45">
-          Graduation {{ formatFriendlyDate(currentBatch.graduationDate) }}
-        </p>
-      </div>
-    </section>
-
-    <!-- EMPTY ONBOARDING GUIDE WHEN NO BATCHES EXIST -->
-    <section
-      v-if="(overview?.batches.length || 0) === 0"
-      class="rounded-[6px] border border-dashed border-brand/45 bg-[#111111] p-7"
-    >
-      <h3 class="text-lg font-extrabold text-white">How to get started in 4 simple steps</h3>
-      <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-          <p class="text-xs font-extrabold text-brand">Step 1 · Create a Class</p>
-          <p class="mt-1 text-xs text-white/65">Set your start date and meeting time.</p>
-        </div>
-        <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-          <p class="text-xs font-extrabold text-brand">Step 2 · Add Students</p>
-          <p class="mt-1 text-xs text-white/65">Enroll students and assign their cell leaders.</p>
-        </div>
-        <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-          <p class="text-xs font-extrabold text-brand">Step 3 · Take Attendance</p>
-          <p class="mt-1 text-xs text-white/65">Mark who attends class each Sunday.</p>
-        </div>
-        <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-          <p class="text-xs font-extrabold text-brand">Step 4 · Check Workbooks</p>
-          <p class="mt-1 text-xs text-white/65">Check off the 7 daily lessons each week.</p>
-        </div>
-      </div>
-      <button
-        v-if="canManageBatches"
-        type="button"
-        class="mt-5 rounded-[4px] bg-brand px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.13em] text-ink hover:bg-brand-hover cursor-pointer"
-        @click="emit('open-tab', 'batches')"
+      <!-- Class totals -->
+      <dl
+        class="grid grid-cols-2 gap-x-4 gap-y-4 rounded-[6px] border border-white/10 bg-[#111111] p-4 sm:p-5 lg:grid-cols-4"
       >
-        Create Your First LifeClass Batch →
-      </button>
-    </section>
+        <div v-for="item in summaryItems" :key="item.label">
+          <dt class="text-xs font-bold text-white/65">{{ item.label }}</dt>
+          <dd class="mt-0.5">
+            <span
+              :class="[
+                'text-2xl font-extrabold tracking-tight tabular-nums lg:text-3xl',
+                item.class,
+              ]"
+            >
+              {{ item.value }}
+            </span>
+            <span v-if="item.of" class="ml-1 text-sm font-bold text-white/55">{{ item.of }}</span>
+            <span class="block text-xs text-white/55">{{ item.detail }}</span>
+          </dd>
+        </div>
+      </dl>
+    </template>
 
     <!-- 4. FULL-WIDTH JOURNEY & PASTORAL FOLLOW-UP (CLEAN BALANCED LAYOUT) -->
     <div
@@ -490,173 +369,145 @@ function attendanceStatusLabel(rate: number | null): string {
     >
       <!-- PRIMARY COLUMN: Visual 63-Day Journey + Students Needing Follow-Up -->
       <div class="space-y-6">
-        <!-- Visual 3-Stage 63-Day Journey Card -->
-        <section class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand">
-                63-Day Journey Timeline
-              </p>
-              <h3 class="mt-0.5 text-base font-extrabold text-white">{{ currentBatch.name }}</h3>
-            </div>
-            <span class="text-xs text-white/50">
-              Coordinator: {{ currentBatch.coordinatorName || 'Unassigned' }}
+        <!-- Students needing follow-up -->
+        <section>
+          <h3 class="text-base font-extrabold text-white">
+            Students needing attention
+            <span v-if="attentionForBatch.length > 0" class="tabular-nums text-white/55">
+              ({{ attentionForBatch.length }})
             </span>
-          </div>
+          </h3>
 
-          <div class="mt-5 grid gap-3 sm:grid-cols-3">
-            <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-              <span class="inline-flex h-6 w-6 items-center justify-center rounded-[4px] bg-brand text-[11px] font-extrabold text-ink">
-                1
-              </span>
-              <p class="mt-2.5 text-xs font-extrabold text-white">Pre-Encounter</p>
-              <p class="mt-0.5 text-[11px] text-white/55">Weeks 1 to 4 (Days 1–28)</p>
-              <p class="mt-2 text-xs font-bold text-brand">
-                Starts {{ formatFriendlyDate(currentBatch.startDate) }}
-              </p>
-            </div>
-
-            <div class="rounded-[4px] border border-brand/40 bg-[#15120d] p-4">
-              <span class="inline-flex h-6 w-6 items-center justify-center rounded-[4px] bg-brand text-[11px] font-extrabold text-ink">
-                2
-              </span>
-              <p class="mt-2.5 text-xs font-extrabold text-white">Encounter Weekend</p>
-              <p class="mt-0.5 text-[11px] text-white/55">Date of New Birth</p>
-              <p class="mt-2 text-xs font-bold text-brand">
-                {{ formatFriendlyDate(currentBatch.encounterDate) }}
-              </p>
-            </div>
-
-            <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-              <span class="inline-flex h-6 w-6 items-center justify-center rounded-[4px] bg-emerald-500/20 text-[11px] font-extrabold text-emerald-300">
-                3
-              </span>
-              <p class="mt-2.5 text-xs font-extrabold text-white">Graduation &amp; Baptism</p>
-              <p class="mt-0.5 text-[11px] text-white/55">Weeks 5 to 9 (Days 29–63)</p>
-              <p class="mt-2 text-xs font-bold text-emerald-300">
-                {{ formatFriendlyDate(currentBatch.graduationDate) }}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <!-- Students Needing Follow-Up Card -->
-        <section class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand">
-                Pastoral Care &amp; Follow-Up
-              </p>
-              <h3 class="mt-0.5 text-base font-extrabold text-white">
-                Students Needing Attention ({{ attentionForBatch.length }})
-              </h3>
-            </div>
+          <p
+            v-if="(currentBatch.studentCount ?? 0) === 0"
+            class="mt-2.5 rounded-[6px] border border-white/10 bg-[#111111] p-4 text-sm text-white/65"
+          >
+            No students enrolled yet.
             <button
               type="button"
-              class="text-xs font-extrabold text-brand hover:underline cursor-pointer"
+              class="font-extrabold text-brand underline cursor-pointer"
               @click="emit('open-tab', 'students')"
             >
-              View All Students →
+              Go to Students
             </button>
-          </div>
+          </p>
 
-          <div
-            v-if="(currentBatch.studentCount ?? 0) === 0"
-            class="mt-4 rounded-[4px] border border-white/10 bg-black/40 p-4 text-xs text-white/60"
-          >
-            No students enrolled in {{ currentBatch.name }} yet.
-          </div>
-
-          <div
+          <p
             v-else-if="attentionForBatch.length === 0"
-            class="mt-4 flex items-center gap-3 rounded-[4px] border border-emerald-500/35 bg-emerald-500/10 p-4"
+            class="mt-2.5 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 p-4 text-sm font-bold text-emerald-300"
           >
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] bg-emerald-500/20 text-sm font-extrabold text-emerald-300">
-              ✓
-            </span>
-            <div>
-              <p class="text-sm font-extrabold text-emerald-300">
-                Everyone in {{ currentBatch.name }} is on track!
-              </p>
-              <p class="text-xs text-white/65">
-                All students have their books, good attendance, and passing workbook progress.
-              </p>
-            </div>
-          </div>
+            Everyone is on track: books given, good attendance and passing workbooks.
+          </p>
 
-          <div v-else class="mt-4 space-y-2.5">
-            <div
-              v-for="item in attentionForBatch"
-              :key="item.studentId"
-              class="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-amber-500/35 bg-black/40 p-3.5"
-            >
-              <div>
-                <p class="text-sm font-extrabold text-white">{{ item.studentName }}</p>
-                <p class="text-[11px] text-white/50">
-                  Cell Leader: {{ item.cellLeaderName || 'Unassigned' }}
-                </p>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <span
-                  v-for="reason in item.reasons"
-                  :key="reason"
-                  class="rounded-[4px] border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10px] font-extrabold text-red-300"
+          <div v-else class="mt-2.5 rounded-[6px] border border-white/10 bg-[#111111]">
+            <ul class="divide-y divide-white/8">
+              <li v-for="item in shownAttention" :key="item.studentId">
+                <button
+                  type="button"
+                  class="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-white/8 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+                  @click="emit('open-student', item.studentId)"
                 >
-                  {{ reason }}
-                </span>
-              </div>
-            </div>
+                  <span class="min-w-0 flex-1 sm:flex sm:items-baseline sm:justify-between sm:gap-4">
+                    <span class="block text-sm font-extrabold text-white">
+                      {{ item.studentName }}
+                      <span v-if="item.cellLeaderName" class="block text-xs font-normal text-white/55">
+                        {{ item.cellLeaderName }}
+                      </span>
+                    </span>
+                    <span class="block text-xs font-bold text-amber-300 sm:text-right">
+                      {{ item.reasons.join(', ') }}
+                    </span>
+                  </span>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="h-4 w-4 shrink-0 text-white/45"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </button>
+              </li>
+            </ul>
+            <button
+              v-if="attentionForBatch.length > ATTENTION_LIMIT"
+              type="button"
+              :aria-expanded="showAllAttention"
+              class="h-12 w-full border-t border-white/10 text-sm font-extrabold text-brand cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+              @click="showAllAttention = !showAllAttention"
+            >
+              {{ showAllAttention ? 'Show fewer' : `Show all ${attentionForBatch.length}` }}
+            </button>
           </div>
         </section>
 
-        <!-- Other Classes (Only shown when more than 1 batch exists) -->
-        <section
-          v-if="otherBatches.length > 0"
-          class="rounded-[6px] border border-white/10 bg-[#111111] p-5"
-        >
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-white">
-              Other LifeClass Batches ({{ otherBatches.length }})
-            </h3>
-            <button
-              type="button"
-              class="text-xs font-extrabold text-brand hover:underline cursor-pointer"
-              @click="emit('open-tab', 'batches')"
-            >
-              Manage All →
-            </button>
+        <!-- 63-day journey -->
+        <section>
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+            <h3 class="text-base font-extrabold text-white">63-day journey</h3>
+            <p class="text-xs text-white/60">
+              Coordinator: {{ currentBatch.coordinatorName || 'Unassigned' }}
+            </p>
           </div>
-          <div class="mt-3 space-y-2.5">
-            <div
-              v-for="b in otherBatches"
-              :key="b.id"
-              class="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-white/10 bg-black/40 p-3.5"
+          <ol
+            class="mt-2.5 divide-y divide-white/8 rounded-[6px] border border-white/10 bg-[#111111] sm:grid sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+          >
+            <li
+              v-for="stage in journey"
+              :key="stage.title"
+              class="flex items-center justify-between gap-3 px-4 py-3 sm:block"
             >
               <div>
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-extrabold text-white">{{ b.name }}</span>
-                  <span
-                    :class="[
-                      'rounded-[4px] border px-2 py-0.5 text-[10px] font-extrabold uppercase',
-                      batchStatusClass(b.status),
-                    ]"
-                  >
-                    {{ b.status }}
-                  </span>
-                </div>
-                <p class="mt-0.5 text-[11px] text-white/50">
-                  {{ b.studentCount ?? 0 }} students · Starts {{ formatFriendlyDate(b.startDate) }}
+                <p class="text-sm font-extrabold text-white">{{ stage.title }}</p>
+                <p class="text-xs text-white/60">{{ stage.detail }}</p>
+              </div>
+              <p class="text-right text-xs font-bold text-brand sm:mt-2 sm:text-left">
+                {{ stage.date }}
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <!-- Other classes (only when there is more than one) -->
+        <section v-if="otherBatches.length > 0">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-white">Other classes</h3>
+            <button
+              type="button"
+              class="h-11 text-sm font-extrabold text-brand hover:underline cursor-pointer"
+              @click="emit('open-tab', 'batches')"
+            >
+              See all
+            </button>
+          </div>
+          <ul class="divide-y divide-white/8 rounded-[6px] border border-white/10 bg-[#111111]">
+            <li
+              v-for="b in otherBatches"
+              :key="b.id"
+              class="flex items-center justify-between gap-3 px-4 py-2.5"
+            >
+              <div class="min-w-0">
+                <p class="text-sm font-extrabold text-white">{{ b.name }}</p>
+                <p class="text-xs text-white/60">
+                  <span class="capitalize">{{ b.status }}</span> · {{ b.studentCount ?? 0 }} students
+                  · {{ formatLifeclassDate(b.startDate) }}
                 </p>
               </div>
               <button
                 type="button"
-                class="rounded-[4px] border border-white/15 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-white/80 hover:border-brand hover:text-brand cursor-pointer"
+                :aria-label="`Switch to ${b.name}`"
+                class="h-11 shrink-0 rounded-[4px] border border-white/15 px-4 text-xs font-extrabold text-white/80 hover:text-white cursor-pointer"
                 @click="emit('select-batch', b.id)"
               >
-                Switch Batch
+                Switch
               </button>
-            </div>
-          </div>
+            </li>
+          </ul>
         </section>
       </div>
 

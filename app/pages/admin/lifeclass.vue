@@ -13,6 +13,8 @@ import LifeClassStudentsTab from '../../components/lifeclass/LifeClassStudentsTa
 import LifeClassAttendanceTab from '../../components/lifeclass/LifeClassAttendanceTab.vue'
 import LifeClassActivitiesTab from '../../components/lifeclass/LifeClassActivitiesTab.vue'
 import LifeClassCurriculumTab from '../../components/lifeclass/LifeClassCurriculumTab.vue'
+import LifeClassBottomNav from '../../components/lifeclass/LifeClassBottomNav.vue'
+import LifeClassNavIcon from '../../components/lifeclass/LifeClassNavIcon.vue'
 import BatchSwitchConfirmModal from '../../components/lifeclass/BatchSwitchConfirmModal.vue'
 import AdminConfirmModal from '../../components/admin/AdminConfirmModal.vue'
 import AdminThemeToggle from '../../components/admin/AdminThemeToggle.vue'
@@ -50,7 +52,10 @@ const canDeleteRecords = computed(() => user.value?.role === 'lifeclass_admin')
 
 type LifeClassTab = 'overview' | 'batches' | 'students' | 'attendance' | 'activities' | 'curriculum'
 const activeTab = ref<LifeClassTab>('overview')
-const activityWeek = ref<number>(1)
+/** Week opened from the Book Guide. null = the week the class is in today. */
+const activityWeek = ref<number | null>(null)
+/** Student whose report should open when the Students page appears. */
+const openStudentId = ref<number | null>(null)
 const mobileMenuOpen = ref(false)
 
 const overview = ref<LifeClassOverviewPayload | null>(null)
@@ -61,11 +66,12 @@ const activeBatchId = ref<number | null>(null)
 const pendingSwitchBatchId = ref<number | null>(null)
 const switchingBatch = ref(false)
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null)
-const loadingPortal = ref(false)
+const portalLoadFailed = ref(false)
 
 const activeBatch = computed(
   () => batches.value.find((b) => b.id === activeBatchId.value) || null,
 )
+const currentWeek = computed(() => lifeclassCurrentWeek(activeBatch.value))
 const pendingSwitchBatch = computed(
   () => batches.value.find((b) => b.id === pendingSwitchBatchId.value) || null,
 )
@@ -113,19 +119,19 @@ const activePageInfo = computed(() => {
     },
     students: {
       title: 'Students',
-      subtitle: 'Click any student name or Progress button to see their attendance and workbook report.',
+      subtitle: 'Select a student to see their attendance and workbook report.',
     },
     attendance: {
       title: isPastor.value ? 'Class Attendance' : 'Take Attendance',
       subtitle: isPastor.value
         ? 'Review weekly class and Encounter Weekend attendance.'
-        : 'Pick a session on the left, mark who attended, and click Save.',
+        : 'Choose a session, tap anyone who is absent, then save.',
     },
     activities: {
       title: isPastor.value ? 'Weekly Workbooks' : 'Check Workbooks',
       subtitle: isPastor.value
         ? 'Review weekly 63-Day LifeClass workbook completion.'
-        : 'Choose a week on the left, check off finished days, and save in one step.',
+        : 'Choose a week, tap what each student finished, then save.',
     },
     batches: {
       title: 'Classes / Batches',
@@ -141,7 +147,38 @@ const activePageInfo = computed(() => {
   return map[activeTab.value]
 })
 
-function selectNav(tab: LifeClassTab) {
+// Unsaved marks or checks: ask before anything that would discard them.
+const { openConfirm } = useConfirmDialog()
+const hasUnsavedWork = ref(false)
+
+async function confirmLeaveUnsaved(): Promise<boolean> {
+  if (!hasUnsavedWork.value) return true
+  const isAttendance = activeTab.value === 'attendance'
+  return await openConfirm({
+    tone: 'warning',
+    eyebrow: isAttendance ? 'Unsaved Attendance' : 'Unsaved Workbook Checks',
+    title: 'Leave without saving?',
+    description: isAttendance
+      ? 'The attendance marks you changed will be lost.'
+      : 'The workbook boxes you changed will be lost.',
+    confirmLabel: 'Leave Without Saving',
+    cancelLabel: 'Keep Editing',
+  })
+}
+
+// Another class opens on its own current week.
+watch(activeBatchId, () => {
+  activityWeek.value = null
+})
+
+onBeforeRouteLeave(() => confirmLeaveUnsaved())
+
+async function selectNav(tab: LifeClassTab) {
+  if (tab !== activeTab.value) {
+    if (!(await confirmLeaveUnsaved())) return
+    hasUnsavedWork.value = false
+    activityWeek.value = null
+  }
   activeTab.value = tab
   mobileMenuOpen.value = false
 }
@@ -152,13 +189,29 @@ function openActivityWeek(weekNumber: number) {
   mobileMenuOpen.value = false
 }
 
-function showNotice(payload: { type: 'success' | 'error'; text: string }) {
-  notice.value = payload
+async function openStudentReport(studentId: number) {
+  openStudentId.value = studentId
+  await selectNav('students')
 }
+
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+
+function showNotice(payload: { type: 'success' | 'error'; text: string }) {
+  clearTimeout(noticeTimer)
+  notice.value = payload
+  // Errors stay until closed so they are never missed.
+  if (payload.type === 'success') {
+    noticeTimer = setTimeout(() => {
+      notice.value = null
+    }, 5000)
+  }
+}
+
+onBeforeUnmount(() => clearTimeout(noticeTimer))
 
 async function refreshPortalData() {
   if (!hasLifeClassAccess.value || !import.meta.client) return
-  loadingPortal.value = true
+  portalLoadFailed.value = false
   try {
     const [ovRes, batchRes] = await Promise.all([
       $fetch<LifeClassOverviewPayload>('/api/lifeclass/overview'),
@@ -177,14 +230,13 @@ async function refreshPortalData() {
       activeBatchId.value = preferred ? preferred.id : null
     }
   } catch (err: unknown) {
+    portalLoadFailed.value = true
     showNotice({
       type: 'error',
       text:
         (err as { data?: { statusMessage?: string } })?.data?.statusMessage ||
         'Unable to load LifeClass portal data.',
     })
-  } finally {
-    loadingPortal.value = false
   }
 }
 
@@ -209,13 +261,16 @@ onMounted(async () => {
 })
 
 async function logout() {
+  if (!(await confirmLeaveUnsaved())) return
+  hasUnsavedWork.value = false
   await $fetch('/api/admin/logout', { method: 'POST' })
   await refreshSession()
   await navigateTo('/admin')
 }
 
-function requestSelectBatch(batchId: number) {
+async function requestSelectBatch(batchId: number) {
   if (!batchId || batchId === activeBatchId.value) return
+  if (!(await confirmLeaveUnsaved())) return
   pendingSwitchBatchId.value = batchId
 }
 
@@ -224,7 +279,7 @@ function handleBatchDropdownChange(event: Event) {
   const nextId = Number(select.value)
   select.value = activeBatchId.value ? String(activeBatchId.value) : ''
   if (Number.isInteger(nextId) && nextId > 0 && nextId !== activeBatchId.value) {
-    pendingSwitchBatchId.value = nextId
+    requestSelectBatch(nextId)
   }
 }
 
@@ -291,7 +346,7 @@ function roleBadgeStyle(role: AdminRole): string {
 <template>
   <div
     :data-admin-theme="theme"
-    class="nlc-admin-shell min-h-screen bg-[#070707] text-white selection:bg-brand selection:text-ink"
+    class="nlc-admin-shell nlc-lifeclass min-h-screen bg-[#070707] text-white selection:bg-brand selection:text-ink"
   >
     <!-- Restricted Portal Notice for system_admin visiting /admin/lifeclass -->
     <template v-if="user && !hasLifeClassAccess">
@@ -352,8 +407,8 @@ function roleBadgeStyle(role: AdminRole): string {
       <!-- LEFT SIDEBAR -->
       <aside
         :class="[
-          'nlc-admin-sidebar fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col border-r border-white/10 bg-[#0b0b0b] transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full',
+          'nlc-admin-sidebar fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col border-r border-white/10 bg-[#0b0b0b] transition-[translate,visibility] duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full max-lg:invisible',
         ]"
       >
         <!-- Brand Header -->
@@ -366,7 +421,7 @@ function roleBadgeStyle(role: AdminRole): string {
               <p class="text-sm font-extrabold leading-tight text-white">LifeClass Portal</p>
               <span
                 :class="[
-                  'mt-1 inline-block rounded-[4px] border px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.14em]',
+                  'mt-1 inline-block rounded-[4px] border px-1.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.14em]',
                   roleBadgeStyle(user.role),
                 ]"
               >
@@ -378,7 +433,7 @@ function roleBadgeStyle(role: AdminRole): string {
           <button
             type="button"
             aria-label="Close navigation menu"
-            class="rounded-[4px] p-1.5 text-white/65 hover:text-white lg:hidden cursor-pointer"
+            class="flex h-11 w-11 items-center justify-center rounded-[4px] text-white/65 hover:text-white lg:hidden cursor-pointer"
             @click="mobileMenuOpen = false"
           >
             ✕
@@ -389,7 +444,7 @@ function roleBadgeStyle(role: AdminRole): string {
         <div v-if="batches.length > 0" class="border-b border-white/10 px-4 py-3.5">
           <label
             for="sidebar-batch-select"
-            class="block text-[10px] font-extrabold uppercase tracking-[0.16em] text-white/50"
+            class="block text-[11px] font-extrabold uppercase tracking-[0.16em] text-white/50"
           >
             Current Class
           </label>
@@ -422,7 +477,6 @@ function roleBadgeStyle(role: AdminRole): string {
             ]"
             @click="selectNav(item.id)"
           >
-            <!-- Crisp Icon per Menu Item -->
             <span
               :class="[
                 'flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px]',
@@ -430,41 +484,7 @@ function roleBadgeStyle(role: AdminRole): string {
               ]"
               aria-hidden="true"
             >
-              <!-- Home -->
-              <svg v-if="item.id === 'overview'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                <polyline points="9 22 9 12 15 12 15 22" />
-              </svg>
-              <!-- Students -->
-              <svg v-else-if="item.id === 'students'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-              <!-- Attendance -->
-              <svg v-else-if="item.id === 'attendance'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                <path d="m9 14 2 2 4-4" />
-              </svg>
-              <!-- Workbooks -->
-              <svg v-else-if="item.id === 'activities'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-              <!-- Batches -->
-              <svg v-else-if="item.id === 'batches'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
-                <line x1="16" x2="16" y1="2" y2="6" />
-                <line x1="8" x2="8" y1="2" y2="6" />
-                <line x1="3" x2="21" y1="10" y2="10" />
-              </svg>
-              <!-- 63-Day Book -->
-              <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-                <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-                <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-              </svg>
+              <LifeClassNavIcon :name="item.id" class="h-4 w-4" />
             </span>
 
             <div class="min-w-0 flex-1">
@@ -473,7 +493,7 @@ function roleBadgeStyle(role: AdminRole): string {
                 <span
                   v-if="item.badge"
                   :class="[
-                    'rounded-[4px] px-1.5 py-0.5 text-[10px] font-extrabold',
+                    'rounded-[4px] px-1.5 py-0.5 text-[11px] font-extrabold',
                     activeTab === item.id ? 'bg-black/15 text-ink' : 'bg-white/10 text-white/65',
                   ]"
                 >
@@ -501,13 +521,13 @@ function roleBadgeStyle(role: AdminRole): string {
           <div class="flex items-center gap-2">
             <NuxtLink
               to="/"
-              class="flex-1 rounded-[4px] border border-white/15 px-3 py-2 text-center text-[11px] font-extrabold uppercase tracking-[0.1em] text-white/80 transition hover:border-brand hover:text-brand"
+              class="flex min-h-11 flex-1 items-center justify-center rounded-[4px] border border-white/15 px-3 text-center text-[11px] lg:min-h-9 font-extrabold uppercase tracking-[0.1em] text-white/80 transition hover:border-brand hover:text-brand"
             >
               Website
             </NuxtLink>
             <button
               type="button"
-              class="flex-1 rounded-[4px] bg-white/10 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.1em] text-white transition hover:bg-red-500/80 cursor-pointer"
+              class="min-h-11 flex-1 rounded-[4px] bg-white/10 px-3 text-[11px] lg:min-h-9 font-extrabold uppercase tracking-[0.1em] text-white transition hover:bg-red-500/80 cursor-pointer"
               @click="logout"
             >
               Sign Out
@@ -519,37 +539,28 @@ function roleBadgeStyle(role: AdminRole): string {
       <!-- MAIN CONTENT COLUMN -->
       <div class="flex min-w-0 flex-1 flex-col">
         <!-- Clean Top Context Header -->
-        <header class="sticky top-0 z-20 border-b border-white/10 bg-[#090909]/95 backdrop-blur">
-          <div class="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
-            <div class="flex min-w-0 items-center gap-3">
-              <!-- Mobile Menu Trigger -->
-              <button
-                type="button"
-                aria-label="Open menu"
-                class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border border-white/15 bg-white/8 text-white lg:hidden cursor-pointer"
-                @click="mobileMenuOpen = true"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-4.5 w-4.5">
-                  <line x1="4" x2="20" y1="6" y2="6" />
-                  <line x1="4" x2="20" y1="12" y2="12" />
-                  <line x1="4" x2="20" y1="18" y2="18" />
-                </svg>
-              </button>
-
-              <div class="min-w-0">
-                <h1 class="truncate text-base font-extrabold tracking-tight text-white sm:text-lg">
-                  {{ activePageInfo.title }}
-                </h1>
-                <p class="hidden truncate text-xs text-white/55 sm:block">
-                  {{ activePageInfo.subtitle }}
-                </p>
-              </div>
+        <header
+          class="sticky top-0 z-20 h-[var(--lc-head-h)] border-b border-white/10 bg-[#090909]/95 backdrop-blur"
+        >
+          <div
+            class="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8"
+          >
+            <div class="min-w-0">
+              <h1 class="truncate text-base font-extrabold tracking-tight text-white sm:text-lg">
+                {{ activePageInfo.title }}
+              </h1>
+              <p v-if="activeBatch" class="truncate text-xs font-semibold text-brand lg:hidden">
+                {{ activeBatch.name }}
+              </p>
+              <p class="hidden truncate text-xs text-white/55 lg:block">
+                {{ activePageInfo.subtitle }}
+              </p>
             </div>
 
             <div class="flex shrink-0 items-center gap-2.5">
               <span
                 v-if="activeBatch"
-                class="hidden rounded-[4px] border border-brand/35 bg-brand/10 px-2.5 py-1.5 text-xs font-extrabold text-brand md:inline-block"
+                class="hidden rounded-[4px] border border-brand/35 bg-brand/10 px-2.5 py-1.5 text-xs font-extrabold text-brand lg:inline-block"
               >
                 {{ activeBatch.name }}
               </span>
@@ -559,29 +570,19 @@ function roleBadgeStyle(role: AdminRole): string {
         </header>
 
         <!-- Page Body -->
-        <main class="mx-auto w-full max-w-[1200px] flex-1 px-5 py-7 sm:px-8">
-          <!-- Feedback Banner -->
-          <div
-            v-if="notice"
-            :class="[
-              'mb-6 flex items-center justify-between gap-4 rounded-[4px] border px-4 py-3 text-xs font-bold',
-              notice.type === 'success'
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                : 'border-red-500/35 bg-red-500/10 text-red-300',
-            ]"
-          >
-            <span>{{ notice.text }}</span>
+        <main class="mx-auto mb-[var(--lc-nav-h)] w-full max-w-[1200px] flex-1 px-5 py-5 sm:px-8 lg:py-7">
+          <p v-if="!overview && !portalLoadFailed" class="text-sm text-white/60">
+            Loading your LifeClass dashboard...
+          </p>
+          <p v-else-if="!overview" class="text-sm text-white/75">
+            Your classes could not be loaded.
             <button
               type="button"
-              class="text-white/60 hover:text-white cursor-pointer"
-              @click="notice = null"
+              class="h-11 font-extrabold text-brand underline cursor-pointer"
+              @click="refreshPortalData"
             >
-              ✕
+              Try again
             </button>
-          </div>
-
-          <p v-if="loadingPortal && !overview" class="text-sm text-white/60">
-            Loading your LifeClass dashboard...
           </p>
 
           <LifeClassOverviewTab
@@ -592,7 +593,9 @@ function roleBadgeStyle(role: AdminRole): string {
             :user-role="user.role"
             :can-manage-batches="canManageBatches"
             @select-batch="requestSelectBatch"
+            :current-week="currentWeek"
             @open-tab="selectNav"
+            @open-student="openStudentReport"
             @refresh="refreshPortalData"
             @notice="showNotice"
           />
@@ -613,7 +616,10 @@ function roleBadgeStyle(role: AdminRole): string {
             v-else-if="activeTab === 'students'"
             :batch-id="activeBatchId"
             :batch-name="activeBatch?.name || ''"
+            :attention-items="overview?.attentionItems || []"
+            :open-student-id="openStudentId"
             :can-edit-students="canEditStudents"
+            @opened-student="openStudentId = null"
             :can-delete-records="canDeleteRecords"
             @refresh-overview="refreshPortalData"
             @notice="showNotice"
@@ -624,6 +630,7 @@ function roleBadgeStyle(role: AdminRole): string {
             :batch-id="activeBatchId"
             :batch-name="activeBatch?.name || ''"
             :can-take-attendance="canTakeAttendance"
+            @update:dirty="hasUnsavedWork = $event"
             @refresh-overview="refreshPortalData"
             @notice="showNotice"
           />
@@ -632,7 +639,8 @@ function roleBadgeStyle(role: AdminRole): string {
             v-else-if="activeTab === 'activities'"
             :batch-id="activeBatchId"
             :batch-name="activeBatch?.name || ''"
-            :initial-week="activityWeek"
+            :initial-week="activityWeek ?? currentWeek"
+            @update:dirty="hasUnsavedWork = $event"
             :can-manage-activities="canManageActivities"
             :can-delete-records="canDeleteRecords"
             @refresh-overview="refreshPortalData"
@@ -644,6 +652,7 @@ function roleBadgeStyle(role: AdminRole): string {
             :days="curriculum"
             :active-batch-id="activeBatchId"
             :active-batch-name="activeBatch?.name || ''"
+            :current-week="currentWeek"
             :can-manage-activities="canManageActivities"
             @open-week="openActivityWeek"
             @assigned="refreshPortalData"
@@ -651,6 +660,39 @@ function roleBadgeStyle(role: AdminRole): string {
           />
         </main>
       </div>
+    </div>
+
+    <LifeClassBottomNav
+      v-if="hasLifeClassAccess && user"
+      :active-tab="activeTab"
+      :more-open="mobileMenuOpen"
+      @select="selectNav"
+      @more="mobileMenuOpen = true"
+    />
+
+    <!-- Messages: above the tab bar, and above the save bar on pages that have one -->
+    <div
+      v-if="notice"
+      :role="notice.type === 'error' ? 'alert' : 'status'"
+      :class="[
+        'fixed inset-x-4 z-[60] flex items-center justify-between gap-3 rounded-[6px] border bg-[#111111] py-1 pl-4 pr-1 text-sm font-bold shadow-2xl sm:left-auto sm:right-6 sm:w-96',
+        activeTab === 'attendance' || activeTab === 'activities'
+          ? 'bottom-[calc(var(--lc-nav-h)+92px)]'
+          : 'bottom-[calc(var(--lc-nav-h)+16px)]',
+        notice.type === 'success'
+          ? 'border-emerald-500/35 text-emerald-300'
+          : 'border-red-500/45 text-red-300',
+      ]"
+    >
+      <span class="py-2">{{ notice.text }}</span>
+      <button
+        type="button"
+        aria-label="Close message"
+        class="flex h-11 w-11 shrink-0 items-center justify-center text-white/65 hover:text-white cursor-pointer"
+        @click="notice = null"
+      >
+        ✕
+      </button>
     </div>
 
     <!-- Batch Switch Caution & Warning Modal -->

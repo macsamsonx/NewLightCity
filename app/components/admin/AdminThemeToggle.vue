@@ -8,7 +8,7 @@ const { isLight, toggleTheme } = useAdminTheme()
     :aria-label="isLight ? 'Switch admin to Dark Mode' : 'Switch admin to Light Mode'"
     :aria-pressed="!isLight"
     :title="isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'"
-    class="nlc-admin-theme-toggle inline-flex items-center gap-2 rounded-[4px] border border-white/15 bg-white/8 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/85 transition hover:border-brand hover:text-brand cursor-pointer"
+    class="nlc-admin-theme-toggle inline-flex min-h-11 items-center lg:min-h-0 gap-2 rounded-[4px] border border-white/15 bg-white/8 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/85 transition hover:border-brand hover:text-brand cursor-pointer"
     @click="toggleTheme"
   >
     <!-- Moon icon when currently Light (click to switch to Dark) -->

@@ -43,7 +43,7 @@ onBeforeUnmount(() => {
   >
     <div
       :class="[
-        'w-full max-w-md rounded-[6px] border bg-[#111111] p-6 shadow-2xl',
+        'max-h-full w-full max-w-md overflow-y-auto rounded-[6px] border bg-[#111111] p-5 shadow-2xl sm:p-6',
         tone === 'danger'
           ? 'border-red-500/45'
           : tone === 'warning'
@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           aria-label="Close modal"
-          class="rounded-[4px] px-2 py-1 text-xs font-bold text-white/55 hover:text-white cursor-pointer"
+          class="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-[4px] text-xs font-bold text-white/55 hover:text-white cursor-pointer"
           @click="resolveConfirm(false)"
         >
           ✕
@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Description / Impact Warning -->
-      <p class="mt-4 text-xs leading-relaxed text-white/75">
+      <p class="mt-4 text-sm leading-relaxed text-white/75">
         {{ opts.description }}
       </p>
 
@@ -155,13 +155,13 @@ onBeforeUnmount(() => {
         <input
           v-model="acknowledged"
           type="checkbox"
-          class="mt-0.5 shrink-0 accent-red-600"
+          class="h-5 w-5 shrink-0 accent-red-600"
         />
         <span>{{ opts.requireAckText }}</span>
       </label>
 
       <!-- Actions -->
-      <div class="mt-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-white/10 pt-4">
+      <div class="mt-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-white/10 pt-4 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1">
         <button
           type="button"
           class="rounded-[4px] border border-white/15 px-4 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 transition hover:border-white/25 hover:text-white cursor-pointer"

@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import type { LifeClassBatch, LifeClassBatchStatus } from '../../../shared/types/admin'
+import type {
+  LifeClassBatch,
+  LifeClassBatchSession,
+  LifeClassBatchStatus,
+} from '../../../shared/types/admin'
 import AdminModal from '../admin/AdminModal.vue'
 import AdminActionMenu, { type AdminActionMenuItem } from '../admin/AdminActionMenu.vue'
+import LifeClassDatesEditor from './LifeClassDatesEditor.vue'
 
 interface CoordinatorOption {
   id: number
@@ -37,18 +42,20 @@ const batchMenuItems = computed<AdminActionMenuItem[]>(() => {
 function handleBatchAction(actionId: string, b: LifeClassBatch) {
   if (actionId === 'edit') {
     editingBatch.value = { ...b }
+    sessionDates.value = Object.fromEntries(
+      (b.sessions || []).map((s) => [s.id, s.sessionDate || '']),
+    )
   } else if (actionId === 'delete') {
     deleteBatch(b)
   }
 }
 
-const todayIso = new Date().toISOString().slice(0, 10)
 const showCreateModal = ref(false)
 
 const createForm = reactive({
   batchCode: '',
   name: '',
-  startDate: todayIso,
+  startDate: lifeclassTodayIso(),
   encounterDate: '',
   graduationDate: '',
   meetingSchedule: 'Every Sunday · 10:30 AM',
@@ -59,6 +66,21 @@ const createForm = reactive({
 const creating = ref(false)
 
 const editingBatch = ref<LifeClassBatch | null>(null)
+const sessionDates = ref<Record<number, string>>({})
+const editingSessions = computed(() => editingBatch.value?.sessions || [])
+
+/** Classes edited before week dates could be changed may show dates their sessions don't have. */
+const datesDisagree = computed(() => {
+  const b = editingBatch.value
+  if (!b || editingSessions.value.length === 0) return false
+  const dateOf = (match: (s: LifeClassBatchSession) => boolean) =>
+    editingSessions.value.find(match)?.sessionDate ?? null
+  return (
+    dateOf((s) => s.weekNumber === 1) !== b.startDate ||
+    dateOf((s) => s.sessionType === 'encounter') !== b.encounterDate ||
+    dateOf((s) => s.sessionType === 'graduation') !== b.graduationDate
+  )
+})
 const savingEdit = ref(false)
 
 function statusBadgeClass(status: LifeClassBatchStatus): string {
@@ -119,9 +141,10 @@ async function saveBatchEdit() {
       method: 'PATCH',
       body: {
         name: editingBatch.value.name,
-        startDate: editingBatch.value.startDate,
-        encounterDate: editingBatch.value.encounterDate || null,
-        graduationDate: editingBatch.value.graduationDate || null,
+        sessions: editingSessions.value.map((s) => ({
+          id: s.id,
+          sessionDate: sessionDates.value[s.id],
+        })),
         meetingSchedule: editingBatch.value.meetingSchedule,
         coordinatorId: editingBatch.value.coordinatorId || null,
         status: editingBatch.value.status,
@@ -129,7 +152,7 @@ async function saveBatchEdit() {
       },
     })
     editingBatch.value = null
-    emit('notice', { type: 'success', text: 'Batch updated.' })
+    emit('notice', { type: 'success', text: 'Class updated.' })
     emit('refresh')
   } catch (err) {
     emit('notice', { type: 'error', text: extractError(err, 'Failed to update batch.') })
@@ -145,7 +168,7 @@ async function deleteBatch(b: LifeClassBatch) {
     eyebrow: 'Permanent Batch Deletion',
     title: `Delete "${b.name}"?`,
     itemLabel: `${b.batchCode} — ${b.name}`,
-    itemMeta: `Status: ${b.status.toUpperCase()} · ${studentCount} enrolled ${studentCount === 1 ? 'student' : 'students'} · Starts ${b.startDate}`,
+    itemMeta: `Status: ${b.status.toUpperCase()} · ${studentCount} enrolled ${studentCount === 1 ? 'student' : 'students'} · Starts ${formatLifeclassDate(b.startDate)}`,
     description:
       'Deleting this batch permanently removes all 11 milestone sessions, attendance records, enrolled students, and workbook activity checks associated with it. This action cannot be undone.',
     requireAckText:
@@ -166,104 +189,91 @@ async function deleteBatch(b: LifeClassBatch) {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Top Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <p class="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand">
-          63-Day LifeClass Cohorts
-        </p>
-        <h2 class="mt-0.5 text-lg font-extrabold text-white">
-          LifeClass Batches ({{ batches.length }})
-        </h2>
-        <p class="mt-0.5 text-xs text-white/55">
-          {{
-            canManageBatches
-              ? 'Each new batch auto-generates 11 milestone sessions (Weeks 1–9, Encounter Weekend & Water Baptism Graduation).'
-              : 'View-only batch directory. Batch creation and deletion are managed by LifeClass Admin.'
-          }}
-        </p>
-      </div>
-
+  <div>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-white/65">
+        {{ batches.length }} {{ batches.length === 1 ? 'class' : 'classes' }}
+      </p>
       <button
         v-if="canManageBatches"
         type="button"
-        class="rounded-[4px] bg-brand px-4 py-2.5 text-xs font-extrabold uppercase tracking-[0.13em] text-ink transition hover:bg-brand-hover cursor-pointer"
+        class="h-11 rounded-[4px] bg-brand px-5 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
         @click="showCreateModal = true"
       >
-        + Create LifeClass Batch
+        + New class
       </button>
     </div>
 
-    <!-- Empty State -->
-    <div
+    <p
       v-if="batches.length === 0"
-      class="rounded-[6px] border border-dashed border-brand/40 bg-[#111111] p-10 text-center"
+      class="mt-4 rounded-[6px] border border-white/10 bg-[#111111] p-6 text-sm text-white/75"
     >
-      <p class="text-sm font-bold text-white/75">No LifeClass batches created yet.</p>
-      <button
-        v-if="canManageBatches"
-        type="button"
-        class="mt-4 rounded-[4px] bg-brand px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.14em] text-ink hover:bg-brand-hover cursor-pointer"
-        @click="showCreateModal = true"
-      >
-        + Create Your First Batch
-      </button>
-    </div>
+      {{
+        canManageBatches
+          ? 'No classes yet. Create one to start enrolling students.'
+          : 'No classes yet. A LifeClass Admin can create one.'
+      }}
+    </p>
 
-    <!-- Full-Width 2-Column Batch Grid -->
-    <div v-else class="grid gap-4 lg:grid-cols-2">
-      <article
+    <ul v-else class="mt-4 grid gap-3 lg:grid-cols-2 lg:gap-4">
+      <li
         v-for="b in batches"
         :key="b.id"
         :class="[
-          'flex flex-col justify-between gap-4 rounded-[6px] border p-5',
-          activeBatchId === b.id
-            ? 'border-brand/60 bg-[#15120d]'
-            : 'border-white/10 bg-[#111111]',
+          'flex flex-col justify-between gap-4 rounded-[6px] border p-4 sm:p-5',
+          activeBatchId === b.id ? 'border-brand/60 bg-[#15120d]' : 'border-white/10 bg-[#111111]',
         ]"
       >
         <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-mono text-xs font-extrabold text-brand">{{ b.batchCode }}</span>
+          <div class="flex items-start justify-between gap-3">
+            <h2 class="text-base font-extrabold leading-snug text-white">{{ b.name }}</h2>
             <span
               :class="[
-                'rounded-[4px] border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.12em]',
+                'shrink-0 rounded-[4px] border px-2 py-0.5 text-[11px] font-extrabold capitalize',
                 statusBadgeClass(b.status),
               ]"
             >
               {{ b.status }}
             </span>
-            <span class="text-xs font-bold text-white/55">
-              {{ b.studentCount ?? 0 }} students
-            </span>
           </div>
-          <h3 class="mt-2 text-base font-extrabold text-white">{{ b.name }}</h3>
-          <p class="mt-1 text-xs text-white/60">
-            {{ b.meetingSchedule }}
-            <span v-if="b.coordinatorName"> · Coordinator: {{ b.coordinatorName }}</span>
+          <p class="mt-1 text-xs text-white/65">
+            {{ b.studentCount ?? 0 }} students · {{ b.meetingSchedule }} · {{ b.batchCode }}
           </p>
-          <p class="mt-2 text-[11px] text-white/45">
-            Start: {{ b.startDate }} · Encounter: {{ b.encounterDate || 'TBD' }} · Graduation:
-            {{ b.graduationDate || 'TBD' }}
+          <p v-if="b.coordinatorName" class="mt-0.5 text-xs text-white/65">
+            Coordinator: {{ b.coordinatorName }}
           </p>
-          <p v-if="b.notes" class="mt-2 text-xs text-white/65">{{ b.notes }}</p>
+          <dl class="mt-3 grid grid-cols-3 gap-2 text-xs">
+            <div>
+              <dt class="text-white/60">Starts</dt>
+              <dd class="font-bold text-white">{{ formatLifeclassDate(b.startDate) }}</dd>
+            </div>
+            <div>
+              <dt class="text-white/60">Encounter</dt>
+              <dd class="font-bold text-white">{{ formatLifeclassDate(b.encounterDate) }}</dd>
+            </div>
+            <div>
+              <dt class="text-white/60">Graduation</dt>
+              <dd class="font-bold text-white">{{ formatLifeclassDate(b.graduationDate) }}</dd>
+            </div>
+          </dl>
+          <p v-if="b.notes" class="mt-3 text-xs leading-relaxed text-white/75">{{ b.notes }}</p>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3.5">
-          <span
+        <div class="flex items-center justify-between gap-2">
+          <p
             v-if="activeBatchId === b.id"
-            class="inline-flex items-center rounded-[4px] bg-brand px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-ink"
+            class="flex min-h-11 items-center text-sm font-extrabold text-brand"
           >
-            Currently Viewing ✓
-          </span>
+            ✓ Viewing now
+          </p>
           <button
             v-else
             type="button"
-            class="rounded-[4px] border border-white/15 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-white/80 transition hover:border-brand hover:text-brand cursor-pointer"
+            :aria-label="`Switch to ${b.name}`"
+            class="h-11 rounded-[4px] border border-white/15 px-4 text-sm font-extrabold text-white/80 hover:border-brand hover:text-brand cursor-pointer"
             @click="emit('select-batch', b.id)"
           >
-            Open / Switch
+            Switch to this class
           </button>
 
           <AdminActionMenu
@@ -273,139 +283,126 @@ async function deleteBatch(b: LifeClassBatch) {
             @select="handleBatchAction($event, b)"
           />
         </div>
-      </article>
-    </div>
+      </li>
+    </ul>
 
     <!-- CREATE BATCH MODAL -->
     <AdminModal
       :open="showCreateModal && canManageBatches"
-      eyebrow="New 63-Day Cohort"
-      title="Create LifeClass Batch"
-      subtitle="Automatically generates all 11 milestone sessions (Weeks 1–4, Encounter Weekend, Weeks 5–9 & Water Baptism Graduation)."
+      eyebrow="New 63-Day Class"
+      title="Create a Class"
+      subtitle="All 11 sessions are added for you: Weeks 1–9, Encounter Weekend and Graduation."
       size="lg"
       @close="showCreateModal = false"
     >
       <form id="create-batch-form" class="space-y-4" @submit.prevent="createBatch">
         <div class="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Batch Name *
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Class name (required)</span>
             <input
               v-model="createForm.name"
               type="text"
               placeholder="e.g. LifeClass Batch 14 (2027)"
               required
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2.5 text-sm text-white focus:border-brand focus:outline-none"
+              :class="lifeclassFieldClass"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Batch Code (Optional)
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Class code</span>
             <input
               v-model="createForm.batchCode"
               type="text"
               placeholder="Auto if blank (LC-2026-XXXX)"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2.5 text-sm text-white focus:border-brand focus:outline-none"
+              :class="lifeclassFieldClass"
             />
-          </div>
+          </label>
         </div>
 
         <div class="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Start Date *
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Start date (required)</span>
             <input
               v-model="createForm.startDate"
               type="date"
               required
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white focus:border-brand focus:outline-none"
+              :class="lifeclassFieldClass"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Encounter Date
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Encounter date</span>
             <input
               v-model="createForm.encounterDate"
               type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white focus:border-brand focus:outline-none"
+              aria-describedby="create-batch-dates-hint"
+              :class="lifeclassFieldClass"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Graduation Date
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Graduation date</span>
             <input
               v-model="createForm.graduationDate"
               type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white focus:border-brand focus:outline-none"
+              aria-describedby="create-batch-dates-hint"
+              :class="lifeclassFieldClass"
             />
-          </div>
-        </div>
-
-        <div>
-          <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-            Meeting Schedule *
           </label>
+        </div>
+        <p id="create-batch-dates-hint" class="text-xs text-white/60">
+          Leave Encounter and Graduation empty to set them from the start date.
+        </p>
+
+        <label class="block">
+          <span :class="lifeclassLabelClass">Meeting schedule (required)</span>
           <input
             v-model="createForm.meetingSchedule"
             type="text"
             required
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2.5 text-sm text-white focus:border-brand focus:outline-none"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
 
         <div class="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Assigned Coordinator
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Coordinator</span>
             <select
               v-model="createForm.coordinatorId"
-              class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-3 py-2.5 text-sm text-white focus:border-brand focus:outline-none"
+              :class="lifeclassFieldClass"
             >
               <option value="">Unassigned</option>
               <option v-for="c in coordinators" :key="c.id" :value="c.id">
                 {{ c.fullName }}
               </option>
             </select>
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Status
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Status</span>
             <select
               v-model="createForm.status"
-              class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-3 py-2.5 text-sm text-white focus:border-brand focus:outline-none"
+              :class="lifeclassFieldClass"
             >
               <option value="active">Active</option>
               <option value="upcoming">Upcoming</option>
               <option value="completed">Completed</option>
               <option value="archived">Archived</option>
             </select>
-          </div>
+          </label>
         </div>
 
-        <div>
-          <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-            Batch Notes (Optional)
-          </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Notes</span>
           <textarea
             v-model="createForm.notes"
             rows="2"
             placeholder="Venue, Encounter camp details, facilitator notes..."
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white focus:border-brand focus:outline-none"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
       </form>
 
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2.5 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="showCreateModal = false"
         >
           Cancel
@@ -414,9 +411,9 @@ async function deleteBatch(b: LifeClassBatch) {
           type="submit"
           form="create-batch-form"
           :disabled="creating"
-          class="rounded-[4px] bg-brand px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.13em] text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
+          class="rounded-[4px] bg-brand px-5 py-2.5 text-sm font-extrabold text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
         >
-          {{ creating ? 'Creating...' : 'Create Batch & 11 Sessions →' }}
+          {{ creating ? 'Creating...' : 'Create Class' }}
         </button>
       </template>
     </AdminModal>
@@ -436,109 +433,78 @@ async function deleteBatch(b: LifeClassBatch) {
         @submit.prevent="saveBatchEdit"
       >
         <div class="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Batch Name *
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Class name (required)</span>
             <input
               v-model="editingBatch.name"
               type="text"
               required
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white"
+              :class="lifeclassFieldClass"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Meeting Schedule
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Meeting schedule</span>
             <input
               v-model="editingBatch.meetingSchedule"
               type="text"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white"
+              :class="lifeclassFieldClass"
             />
-          </div>
+          </label>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Start Date
-            </label>
-            <input
-              v-model="editingBatch.startDate"
-              type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white"
-            />
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Encounter Date
-            </label>
-            <input
-              v-model="editingBatch.encounterDate"
-              type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white"
-            />
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Graduation Date
-            </label>
-            <input
-              v-model="editingBatch.graduationDate"
-              type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white"
-            />
-          </div>
+        <div v-if="editingSessions.length > 0" class="border-y border-white/10 py-4">
+          <p v-if="datesDisagree" class="mb-3 text-xs font-semibold text-amber-300">
+            The class was saved with different dates (starts
+            {{ formatLifeclassDate(editingBatch.startDate) }}). Saving makes it match the dates below.
+          </p>
+          <LifeClassDatesEditor
+            :key="editingBatch.id"
+            v-model="sessionDates"
+            :sessions="editingSessions"
+          />
         </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Assigned Coordinator
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Coordinator</span>
             <select
               v-model="editingBatch.coordinatorId"
-              class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-3 py-2 text-sm text-white"
+              :class="lifeclassFieldClass"
             >
               <option :value="null">Unassigned</option>
               <option v-for="c in coordinators" :key="c.id" :value="c.id">
                 {{ c.fullName }}
               </option>
             </select>
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-              Lifecycle Status
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Status</span>
             <select
               v-model="editingBatch.status"
-              class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-3 py-2 text-sm text-white"
+              :class="lifeclassFieldClass"
             >
               <option value="active">Active</option>
               <option value="upcoming">Upcoming</option>
               <option value="completed">Completed</option>
               <option value="archived">Archived</option>
             </select>
-          </div>
+          </label>
         </div>
 
-        <div>
-          <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-            Batch Notes
-          </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Notes</span>
           <textarea
             v-model="editingBatch.notes"
             rows="2"
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
       </form>
 
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2.5 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="editingBatch = null"
         >
           Cancel
@@ -547,9 +513,9 @@ async function deleteBatch(b: LifeClassBatch) {
           type="submit"
           form="edit-batch-form"
           :disabled="savingEdit"
-          class="rounded-[4px] bg-brand px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.13em] text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
+          class="rounded-[4px] bg-brand px-5 py-2.5 text-sm font-extrabold text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
         >
-          {{ savingEdit ? 'Saving...' : 'Save Batch Changes' }}
+          {{ savingEdit ? 'Saving...' : 'Save Changes' }}
         </button>
       </template>
     </AdminModal>

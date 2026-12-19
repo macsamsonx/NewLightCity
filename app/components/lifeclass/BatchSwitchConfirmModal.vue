@@ -64,159 +64,66 @@ function handleConfirm() {
     class="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(17,17,17,0.62)] p-4 backdrop-blur-[2px]"
     @click.self="!busy && emit('cancel')"
   >
-    <div class="w-full max-w-lg rounded-[6px] border border-amber-500/45 bg-[#111111] p-6 shadow-2xl">
-      <!-- Header -->
-      <div class="flex items-start justify-between gap-4">
-        <div class="flex items-start gap-3">
-          <div
-            class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border border-amber-500/45 bg-amber-500/15 text-amber-300"
-            aria-hidden="true"
+    <div
+      class="flex max-h-full w-full max-w-md flex-col rounded-[6px] border border-brand/45 bg-[#111111] shadow-2xl"
+    >
+      <div class="space-y-4 overflow-y-auto p-5">
+        <div>
+          <h2
+            id="batch-switch-modal-title"
+            class="text-balance text-lg font-extrabold tracking-tight text-white"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="h-4.5 w-4.5"
-            >
-              <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
-              <path d="M12 9v4" />
-              <path d="M12 17h.01" />
-            </svg>
-          </div>
-          <div>
-            <p class="text-[11px] font-extrabold uppercase tracking-[0.18em] text-amber-300">
-              Caution · Confirm Batch Switch
-            </p>
-            <h2
-              id="batch-switch-modal-title"
-              class="mt-1 text-lg font-extrabold tracking-tight text-white"
-            >
-              Switch workspace to {{ targetBatch.name }}?
-            </h2>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          :disabled="busy"
-          aria-label="Close modal"
-          class="rounded-[4px] px-2 py-1 text-xs font-bold text-white/55 hover:text-white cursor-pointer"
-          @click="emit('cancel')"
-        >
-          ✕
-        </button>
-      </div>
-
-      <!-- Current -> Target Batch Comparison -->
-      <div class="mt-5 grid gap-3 sm:grid-cols-2">
-        <div
-          v-if="currentBatch"
-          class="rounded-[4px] border border-white/10 bg-black/40 p-3.5"
-        >
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-white/45">
-            Currently Viewing
-          </p>
-          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span class="font-mono text-[10px] font-bold text-brand">
-              {{ currentBatch.batchCode }}
-            </span>
-            <span
-              :class="[
-                'rounded-[4px] border px-1.5 py-0.5 text-[9px] font-extrabold uppercase',
-                statusBadgeClass(currentBatch.status),
-              ]"
-            >
-              {{ currentBatch.status }}
-            </span>
-          </div>
-          <p class="mt-1 text-xs font-extrabold text-white">{{ currentBatch.name }}</p>
-          <p class="mt-0.5 text-[11px] text-white/50">
-            {{ currentBatch.studentCount ?? 0 }} students
+            Switch to {{ targetBatch.name }}?
+          </h2>
+          <p class="mt-1.5 text-sm leading-relaxed text-white/75">
+            Students, attendance and workbooks will show this class.
+            <template v-if="currentBatch">You're viewing {{ currentBatch.name }} now.</template>
           </p>
         </div>
 
-        <div class="rounded-[4px] border border-brand/50 bg-[#15120d] p-3.5">
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-brand">
-            Switching To
-          </p>
-          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span class="font-mono text-[10px] font-bold text-brand">
-              {{ targetBatch.batchCode }}
-            </span>
-            <span
-              :class="[
-                'rounded-[4px] border px-1.5 py-0.5 text-[9px] font-extrabold uppercase',
-                statusBadgeClass(targetBatch.status),
-              ]"
-            >
-              {{ targetBatch.status }}
-            </span>
-          </div>
-          <p class="mt-1 text-xs font-extrabold text-white">{{ targetBatch.name }}</p>
-          <p class="mt-0.5 text-[11px] text-white/55">
-            {{ targetBatch.studentCount ?? 0 }} students · Starts {{ targetBatch.startDate }}
-          </p>
-        </div>
-      </div>
-
-      <!-- Workspace Impact Notice -->
-      <div class="mt-4 space-y-2.5">
-        <div class="rounded-[4px] border border-white/10 bg-black/40 p-3.5 text-xs leading-relaxed text-white/75">
-          <p class="font-extrabold text-white">Workspace Scope Notice</p>
-          <p class="mt-1">
-            Switching changes which batch is loaded across <strong>Students</strong>,
-            <strong>Attendance (11 Sessions)</strong>, <strong>Activities &amp; Checking</strong>,
-            and <strong>63-Day Book</strong> assignments. Any new enrollments or attendance saved
-            will apply to <strong>{{ targetBatch.name }}</strong>.
-          </p>
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-white/65">
+          <span
+            :class="[
+              'rounded-[4px] border px-2 py-0.5 text-[11px] font-extrabold capitalize',
+              statusBadgeClass(targetBatch.status),
+            ]"
+          >
+            {{ targetBatch.status }}
+          </span>
+          <span>{{ targetBatch.batchCode }}</span>
+          <span>{{ targetBatch.studentCount ?? 0 }} students</span>
+          <span>Starts {{ formatLifeclassDate(targetBatch.startDate) }}</span>
         </div>
 
-        <!-- Status-Specific Warning for Upcoming / Completed / Archived -->
+        <!-- Upcoming class: offer to activate it -->
         <div
           v-if="targetBatch.status === 'upcoming'"
-          class="rounded-[4px] border border-amber-500/45 bg-amber-500/15 p-3.5 text-xs leading-relaxed text-amber-300"
+          class="rounded-[4px] border border-amber-500/45 bg-amber-500/15 p-3.5 text-xs leading-relaxed text-white/80"
         >
-          <p class="font-extrabold uppercase tracking-[0.1em]">
-            Warning: Upcoming Cohort (Starts {{ targetBatch.startDate }})
-          </p>
-          <p class="mt-1 text-white/80">
-            Opening this batch only switches your workspace view — its lifecycle status will remain
-            <strong>UPCOMING</strong> (not automatically activated) unless you opt in below.
-          </p>
-
+          <p>This class is still marked Upcoming. Switching doesn't change that.</p>
           <label
             v-if="canManageBatches"
-            class="mt-3 flex cursor-pointer items-center gap-2 rounded-[4px] border border-amber-500/35 bg-black/35 px-3 py-2 text-xs font-bold text-white"
+            class="mt-2 flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold text-white"
           >
-            <input v-model="activateUpcoming" type="checkbox" class="accent-brand" />
-            <span>Also change this batch's status from UPCOMING to ACTIVE</span>
+            <input v-model="activateUpcoming" type="checkbox" class="h-5 w-5 shrink-0 accent-brand" />
+            Also mark it Active
           </label>
         </div>
 
-        <div
+        <p
           v-else-if="targetBatch.status === 'completed' || targetBatch.status === 'archived'"
-          class="rounded-[4px] border border-red-500/40 bg-red-500/10 p-3.5 text-xs leading-relaxed text-red-300"
+          class="rounded-[4px] border border-red-500/40 bg-red-500/10 p-3.5 text-xs leading-relaxed text-white/80"
         >
-          <p class="font-extrabold uppercase tracking-[0.1em]">
-            Caution: {{ targetBatch.status }} Cohort
-          </p>
-          <p class="mt-1 text-white/80">
-            This cohort is marked <strong>{{ targetBatch.status.toUpperCase() }}</strong>. Be
-            careful not to enroll new students or record attendance into a past batch.
-          </p>
-        </div>
+          This class is <strong>{{ targetBatch.status }}</strong>. Be careful not to enroll students
+          or record attendance in a past class.
+        </p>
       </div>
 
-      <!-- Footer Actions -->
-      <div class="mt-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-white/10 pt-4">
+      <div class="flex shrink-0 justify-end gap-2.5 border-t border-white/10 px-5 py-3">
         <button
           type="button"
           :disabled="busy"
-          class="rounded-[4px] border border-white/15 px-4 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 transition hover:border-white/25 hover:text-white cursor-pointer"
+          class="h-11 rounded-[4px] border border-white/15 px-4 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer max-sm:flex-1"
           @click="emit('cancel')"
         >
           Cancel
@@ -224,16 +131,10 @@ function handleConfirm() {
         <button
           type="button"
           :disabled="busy"
-          class="rounded-[4px] bg-brand px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.13em] text-ink transition hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
+          class="h-11 rounded-[4px] bg-brand px-5 text-sm font-extrabold text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer max-sm:flex-1"
           @click="handleConfirm"
         >
-          {{
-            busy
-              ? 'Switching...'
-              : activateUpcoming
-                ? 'Confirm, Activate & Switch →'
-                : 'Confirm & Switch Batch →'
-          }}
+          {{ busy ? 'Switching...' : activateUpcoming ? 'Switch & Activate' : 'Switch Class' }}
         </button>
       </div>
     </div>
