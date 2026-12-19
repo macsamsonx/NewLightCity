@@ -6,11 +6,17 @@ import type {
   LifeClassStudent,
   LifeClassStudentGender,
   LifeClassWeekChecksPayload,
+  LifeClassWeekDayCheck,
   LifeClassWeekDaySlot,
+  LifeClassWorkbookPart,
 } from '../../../shared/types/admin'
 import AdminModal from '../admin/AdminModal.vue'
 import AdminActionMenu, { type AdminActionMenuItem } from '../admin/AdminActionMenu.vue'
 import LifeClassGenderFilter from './LifeClassGenderFilter.vue'
+import LifeClassSaveBar from './LifeClassSaveBar.vue'
+import LifeClassStrip from './LifeClassStrip.vue'
+import LifeClassWorkbookCard from './LifeClassWorkbookCard.vue'
+import LifeClassWorkbookRow from './LifeClassWorkbookRow.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +34,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   refreshOverview: []
   notice: [payload: { type: 'success' | 'error'; text: string }]
+  'update:dirty': [dirty: boolean]
 }>()
 
 const { openConfirm } = useConfirmDialog()
@@ -59,22 +66,105 @@ function handleActivityAction(actionId: string, act: LifeClassActivity) {
 
 const selectedWeek = ref<number>(props.initialWeek || 1)
 const weekData = ref<LifeClassWeekChecksPayload | null>(null)
-const loading = ref(false)
+const loadError = ref('')
 const savingWeek = ref(false)
-const dirty = ref(false)
+const saveError = ref('')
+const justSaved = ref(false)
 
 interface MatrixRow {
   student: LifeClassStudent
-  checkedDays: boolean[]
+  checks: LifeclassWorkbookChecks
+  uncountedParts: LifeClassWorkbookPart[]
 }
 const matrixRows = ref<MatrixRow[]>([])
 
 const genderFilter = ref<'all' | LifeClassStudentGender>('all')
+const searchQuery = ref('')
 const matrixStudents = computed(() => matrixRows.value.map((row) => row.student))
-const visibleRows = computed(() =>
+
+// The gender filter decides who Check All and Save apply to. Search only narrows what is shown.
+const genderRows = computed(() =>
   genderFilter.value === 'all'
     ? matrixRows.value
     : matrixRows.value.filter((row) => row.student.gender === genderFilter.value),
+)
+const shownRows = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return genderRows.value
+  return genderRows.value.filter(
+    ({ student }) =>
+      student.fullName.toLowerCase().includes(q) || student.studentCode.toLowerCase().includes(q),
+  )
+})
+
+const toolsEl = ref<HTMLElement | null>(null)
+const listEl = ref<HTMLElement | null>(null)
+watch([searchQuery, genderFilter], () => showLifeclassListStart(listEl.value, [toolsEl.value]), {
+  flush: 'post',
+})
+
+type SavedChecks = Record<LifeClassWorkbookPart, LifeClassWeekDayCheck[]>
+const savedByStudent = computed(
+  () =>
+    new Map<number, SavedChecks>(
+      weekData.value?.students.map((row) => [
+        row.student.id,
+        { devotion: row.days, bible: row.bible, prayer: row.prayer },
+      ]) || [],
+    ),
+)
+
+function hasUnsavedChecks(row: MatrixRow): boolean {
+  const saved = savedByStudent.value.get(row.student.id)
+  return LIFECLASS_WORKBOOK_PARTS.some(({ id }) =>
+    row.checks[id].some((checked, idx) => checked !== Boolean(saved?.[id][idx]?.checked)),
+  )
+}
+
+const dirty = computed(
+  () => props.canManageActivities && matrixRows.value.some((row) => hasUnsavedChecks(row)),
+)
+const hasUnrecorded = computed(() =>
+  genderRows.value.some((row) => {
+    const saved = savedByStudent.value.get(row.student.id)
+    return LIFECLASS_WORKBOOK_PARTS.some(
+      ({ id }) =>
+        lifeclassPartCounts(row.checks, row.uncountedParts, id) &&
+        saved?.[id].some((day) => day.status === 'pending' && day.score === null),
+    )
+  }),
+)
+const canSave = computed(
+  () => genderRows.value.length > 0 && (dirty.value || hasUnrecorded.value),
+)
+const hasAnyChecked = computed(() =>
+  genderRows.value.some((row) =>
+    LIFECLASS_WORKBOOK_PARTS.some(({ id }) => row.checks[id].some(Boolean)),
+  ),
+)
+const hasUncounted = computed(() =>
+  shownRows.value.some((row) =>
+    row.uncountedParts.some((part) => !row.checks[part].some(Boolean)),
+  ),
+)
+
+watch(dirty, (value) => {
+  emit('update:dirty', value)
+  if (value) justSaved.value = false
+})
+
+const weekItems = computed(() =>
+  (weekData.value?.weeksSummary || []).map((wk) => {
+    const base = { id: wk.weekNumber, label: `Week ${wk.weekNumber}` }
+    if (wk.checkedCount === 0) {
+      return { ...base, detail: `Days ${wk.startDay}–${wk.endDay}`, detailClass: 'text-white/65' }
+    }
+    if (wk.checkedCount === wk.possibleCount) {
+      return { ...base, detail: 'All done', detailClass: 'text-emerald-300' }
+    }
+    const percent = Math.round((wk.checkedCount / wk.possibleCount) * 100)
+    return { ...base, detail: `${percent}% done`, detailClass: 'text-brand' }
+  }),
 )
 
 // Day Guide Modal
@@ -114,46 +204,87 @@ function extractError(err: unknown, fallback: string): string {
   return (err as { data?: { statusMessage?: string } })?.data?.statusMessage || fallback
 }
 
-async function loadWeek() {
-  if (!props.batchId) {
+/**
+ * Load the selected week. With keepEdits, the list refreshes in place: unsaved checks stay
+ * as they are and the page keeps its scroll position.
+ */
+async function loadWeek(keepEdits = false) {
+  const batchId = props.batchId
+  const week = selectedWeek.value
+  loadError.value = ''
+  if (!batchId) {
     weekData.value = null
     matrixRows.value = []
     return
   }
-  loading.value = true
+  if (!keepEdits) matrixRows.value = []
   try {
-    const res = await $fetch<LifeClassWeekChecksPayload>(
-      `/api/lifeclass/weeks/${selectedWeek.value}/checks`,
-      {
-        query: { batchId: props.batchId },
-      },
+    const res = await $fetch<LifeClassWeekChecksPayload>(`/api/lifeclass/weeks/${week}/checks`, {
+      query: { batchId },
+    })
+    if (props.batchId !== batchId || selectedWeek.value !== week) return
+    const edited = new Map(
+      keepEdits
+        ? matrixRows.value.filter(hasUnsavedChecks).map((row) => [row.student.id, row.checks])
+        : [],
     )
+    const previous = savedByStudent.value
+    matrixRows.value = res.students.map((row) => {
+      const edits = edited.get(row.student.id)
+      const before = previous.get(row.student.id)
+      const mergeEdits = (part: LifeClassWorkbookPart, days: LifeClassWeekDayCheck[]) =>
+        days.map((d, idx) => {
+          const edit = edits?.[part][idx]
+          return edit !== undefined && edit !== Boolean(before?.[part][idx]?.checked)
+            ? edit
+            : d.checked
+        })
+      return {
+        student: row.student,
+        checks: {
+          devotion: mergeEdits('devotion', row.days),
+          bible: mergeEdits('bible', row.bible),
+          prayer: mergeEdits('prayer', row.prayer),
+        },
+        uncountedParts: row.uncountedParts,
+      }
+    })
     weekData.value = res
-    matrixRows.value = res.students.map((row) => ({
-      student: row.student,
-      checkedDays: row.days.map((d) => d.checked),
-    }))
-    dirty.value = false
   } catch (err) {
-    emit('notice', { type: 'error', text: extractError(err, 'Unable to load weekly workbook.') })
-  } finally {
-    loading.value = false
+    if (props.batchId !== batchId || selectedWeek.value !== week) return
+    const text = extractError(err, 'Unable to load this week. Check your connection.')
+    if (keepEdits) emit('notice', { type: 'error', text })
+    else loadError.value = text
   }
 }
 
-watch(
-  () => props.initialWeek,
-  (val) => {
-    if (val && val >= 1 && val <= 9 && val !== selectedWeek.value) {
-      selectedWeek.value = val
-    }
-  },
+const weekReady = computed(
+  () => !loadError.value && weekData.value?.week.weekNumber === selectedWeek.value,
 )
+
+async function selectWeek(week: number) {
+  if (week === selectedWeek.value || savingWeek.value) return
+  if (dirty.value) {
+    const ok = await openConfirm({
+      tone: 'warning',
+      eyebrow: 'Unsaved Workbook Checks',
+      title: `Switch to Week ${week} without saving?`,
+      description: `The boxes you changed in Week ${selectedWeek.value} will be lost.`,
+      confirmLabel: 'Switch Without Saving',
+      cancelLabel: 'Keep Editing',
+    })
+    if (!ok) return
+  }
+  selectedWeek.value = week
+}
 
 watch(
   () => props.batchId,
   () => {
     genderFilter.value = 'all'
+    searchQuery.value = ''
+    weekData.value = null
+    selectedWeek.value = props.initialWeek || 1
   },
 )
 
@@ -164,86 +295,100 @@ watch(
     detailModalOpen.value = false
     checkingActivity.value = null
     editingActivity.value = null
+    justSaved.value = false
+    saveError.value = ''
     loadWeek()
   },
   { immediate: true },
 )
 
-function toggleCell(row: MatrixRow, dayIdx: number) {
-  if (!props.canManageActivities) return
-  row.checkedDays[dayIdx] = !row.checkedDays[dayIdx]
-  dirty.value = true
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) event.preventDefault()
 }
 
-function toggleStudentAll7(row: MatrixRow) {
-  if (!props.canManageActivities) return
-  const allChecked = row.checkedDays.every(Boolean)
-  row.checkedDays = row.checkedDays.map(() => !allChecked)
-  dirty.value = true
+onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload))
+
+function toggleBox(row: MatrixRow, part: LifeClassWorkbookPart, dayIdx: number) {
+  if (!props.canManageActivities || savingWeek.value) return
+  row.checks[part][dayIdx] = !row.checks[part][dayIdx]
+}
+
+function togglePart(row: MatrixRow, part: LifeClassWorkbookPart) {
+  if (!props.canManageActivities || savingWeek.value) return
+  const next = !row.checks[part].every(Boolean)
+  row.checks[part] = row.checks[part].map(() => next)
+}
+
+function setAll(row: MatrixRow, checked: boolean) {
+  for (const { id } of LIFECLASS_WORKBOOK_PARTS) {
+    row.checks[id] = row.checks[id].map(() => checked)
+  }
+}
+
+function toggleStudent(row: MatrixRow) {
+  if (!props.canManageActivities || savingWeek.value) return
+  setAll(row, !lifeclassAllTicked(row.checks))
 }
 
 function checkAllStudentsWeek() {
-  if (!props.canManageActivities) return
-  for (const row of visibleRows.value) {
-    row.checkedDays = row.checkedDays.map(() => true)
-  }
-  dirty.value = true
-}
-
-function hasUnsavedChecks(row: MatrixRow): boolean {
-  const saved = weekData.value?.students.find((s) => s.student.id === row.student.id)
-  return row.checkedDays.some((checked, idx) => checked !== Boolean(saved?.days[idx]?.checked))
-}
-
-function rowCheckedCount(row: MatrixRow): number {
-  return row.checkedDays.filter(Boolean).length
-}
-
-function rowPercent(row: MatrixRow): number {
-  if (row.checkedDays.length === 0) return 0
-  return Math.round((rowCheckedCount(row) / row.checkedDays.length) * 100)
+  if (!props.canManageActivities || savingWeek.value) return
+  for (const row of genderRows.value) setAll(row, true)
 }
 
 async function saveWeekChecks() {
-  if (!props.batchId || !weekData.value || visibleRows.value.length === 0) return
-  savingWeek.value = true
-  try {
-    const daysMeta = weekData.value.days
-    // Saving an unchecked day records a score of 0, so students hidden by the gender
-    // filter are only saved if someone actually edited them.
-    const visibleIds = new Set(visibleRows.value.map((row) => row.student.id))
-    const toSave = matrixRows.value.filter(
-      (row) => visibleIds.has(row.student.id) || hasUnsavedChecks(row),
-    )
-    const entries = toSave.map((row) => ({
-      studentId: row.student.id,
-      days: daysMeta.map((d, idx) => ({
-        dayNumber: d.dayNumber,
-        checked: Boolean(row.checkedDays[idx]),
-      })),
-    }))
+  const batchId = props.batchId
+  const week = weekData.value
+  if (!batchId || !week || !weekReady.value || !canSave.value || savingWeek.value) return
 
-    const res = await $fetch<{
-      ok: boolean
-      weekNumber: number
-      totalChecked: number
-      totalSlots: number
-    }>(`/api/lifeclass/weeks/${selectedWeek.value}/checks`, {
+  // Saving an unchecked box records a score of 0, so students hidden by the gender
+  // filter are only saved if someone actually edited them.
+  const scopeIds = new Set(genderRows.value.map((row) => row.student.id))
+  const toSave = matrixRows.value.filter(
+    (row) => scopeIds.has(row.student.id) || hasUnsavedChecks(row),
+  )
+
+  // Easy to press by accident on a week nobody has started.
+  if (!dirty.value && !hasAnyChecked.value) {
+    const ok = await openConfirm({
+      tone: 'warning',
+      eyebrow: `Week ${week.week.weekNumber}`,
+      title: 'Save with nothing checked?',
+      description: `This records a score of 0 for every empty box for ${toSave.length} ${toSave.length === 1 ? 'student' : 'students'}.`,
+      confirmLabel: 'Save As 0',
+      cancelLabel: 'Go Back',
+    })
+    if (!ok) return
+  }
+
+  savingWeek.value = true
+  saveError.value = ''
+  try {
+    await $fetch(`/api/lifeclass/weeks/${week.week.weekNumber}/checks`, {
       method: 'PUT',
       body: {
-        batchId: props.batchId,
-        entries,
+        batchId,
+        entries: toSave.map((row) => ({
+          studentId: row.student.id,
+          days: week.days.map((d, idx) => ({
+            dayNumber: d.dayNumber,
+            checked: Boolean(row.checks.devotion[idx]),
+            // Left out when this week predates the part, so the student's grade doesn't drop.
+            ...(lifeclassPartCounts(row.checks, row.uncountedParts, 'bible')
+              ? { bible: Boolean(row.checks.bible[idx]) }
+              : {}),
+            ...(lifeclassPartCounts(row.checks, row.uncountedParts, 'prayer')
+              ? { prayer: Boolean(row.checks.prayer[idx]) }
+              : {}),
+          })),
+        })),
       },
     })
-    dirty.value = false
-    await loadWeek()
+    await loadWeek(true)
+    justSaved.value = true
     emit('refreshOverview')
-    emit('notice', {
-      type: 'success',
-      text: `Saved Week ${res.weekNumber} checks (${res.totalChecked}/${res.totalSlots} daily lessons completed).`,
-    })
   } catch (err) {
-    emit('notice', { type: 'error', text: extractError(err, 'Failed to save weekly checks.') })
+    saveError.value = extractError(err, 'Not saved. Check your connection and try again.')
   } finally {
     savingWeek.value = false
   }
@@ -271,7 +416,7 @@ async function openDetailedDayEditor(day: LifeClassWeekDaySlot) {
         },
       })
       actId = created.id
-      await loadWeek()
+      await loadWeek(true)
     } catch (err) {
       emit('notice', { type: 'error', text: extractError(err, 'Unable to open detailed day editor.') })
       return
@@ -344,7 +489,7 @@ async function saveDetailedChecks() {
       },
     )
     closeDetailModal()
-    await loadWeek()
+    await loadWeek(true)
     emit('refreshOverview')
     emit('notice', {
       type: 'success',
@@ -374,7 +519,7 @@ async function createCustomActivity() {
     customForm.instructions = ''
     customForm.dueDate = ''
     showCustomCreateModal.value = false
-    await loadWeek()
+    await loadWeek(true)
     emit('refreshOverview')
     emit('notice', { type: 'success', text: `Custom activity added to Week ${selectedWeek.value}.` })
   } catch (err) {
@@ -400,7 +545,7 @@ async function saveActivityEdit() {
       },
     })
     editingActivity.value = null
-    await loadWeek()
+    await loadWeek(true)
     emit('notice', { type: 'success', text: 'Activity updated.' })
   } catch (err) {
     emit('notice', { type: 'error', text: extractError(err, 'Failed to update activity.') })
@@ -422,7 +567,7 @@ async function deleteActivity(act: LifeClassActivity) {
   try {
     await $fetch(`/api/lifeclass/activities/${act.id}`, { method: 'DELETE' })
     if (checkingActivity.value?.id === act.id) closeDetailModal()
-    await loadWeek()
+    await loadWeek(true)
     emit('refreshOverview')
     emit('notice', { type: 'success', text: `Deleted activity "${act.title}".` })
   } catch (err) {
@@ -445,6 +590,8 @@ function recordStatusClass(status: LifeClassActivityRecordStatus): string {
 
 const ACTIVITY_TYPE_LABELS: Record<LifeClassActivity['activityType'], string> = {
   book_live_lesson: '63-Day Book',
+  book_bible_reading: 'Bible Reading',
+  book_prayer: 'Prayer',
   bible_reading: 'Study the Word',
   reflection: 'Reflection',
   quiz: 'Review Quiz',
@@ -457,7 +604,7 @@ defineExpose({ loadWeek })
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div>
     <div
       v-if="!batchId"
       class="rounded-[6px] border border-white/10 bg-[#111111] p-8 text-sm text-white/60"
@@ -465,343 +612,286 @@ defineExpose({ loadWeek })
       Select or create a LifeClass batch first to check weekly workbook lessons.
     </div>
 
-    <div v-else class="grid gap-6 lg:grid-cols-[295px_1fr]">
-      <!-- LEFT SIDEBAR: Weeks 1–9 -->
-      <aside class="space-y-2">
-        <p class="px-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand">
-          9-Week Workbook (63 Days)
-        </p>
+    <template v-else>
+      <LifeClassStrip
+        v-if="weekItems.length > 0"
+        :items="weekItems"
+        :selected-id="selectedWeek"
+        label="Choose a week"
+        :disabled="savingWeek"
+        @select="selectWeek"
+      />
 
+      <p
+        v-if="loadError"
+        role="alert"
+        class="mt-5 rounded-[6px] border border-white/10 bg-[#111111] p-6 text-sm text-white/75"
+      >
+        {{ loadError }}
         <button
-          v-for="wk in weekData?.weeksSummary || []"
-          :key="wk.weekNumber"
           type="button"
-          :class="[
-            'w-full rounded-[4px] border p-3.5 text-left transition cursor-pointer',
-            selectedWeek === wk.weekNumber
-              ? 'border-brand bg-[#1a140c]'
-              : wk.phase === 'encounter'
-                ? 'border-brand/35 bg-[#120f0b] hover:border-brand/60'
-                : 'border-white/10 bg-[#111111] hover:border-white/25',
-          ]"
-          @click="selectedWeek = wk.weekNumber"
+          class="font-extrabold text-brand underline cursor-pointer"
+          @click="loadWeek()"
         >
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-brand">
-              Week {{ wk.weekNumber }} · {{ phaseLabel(wk.phase) }}
-            </span>
-            <span
-              :class="[
-                'rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] font-extrabold',
-                wk.possibleCount > 0 && wk.checkedCount === wk.possibleCount
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : wk.checkedCount > 0
-                    ? 'bg-brand/15 text-brand'
-                    : 'bg-white/8 text-white/45',
-              ]"
-            >
-              {{ wk.checkedCount }}/{{ wk.possibleCount }}
-            </span>
-          </div>
-          <p class="mt-1 text-xs font-extrabold text-white">{{ wk.weekTitle }}</p>
-          <p class="mt-0.5 text-[10px] text-white/45">
-            Days {{ wk.startDay }}–{{ wk.endDay }}
-            <span v-if="wk.customActivitiesCount > 0">
-              · +{{ wk.customActivitiesCount }} custom
-            </span>
-          </p>
+          Try again
         </button>
-      </aside>
+      </p>
+      <p v-else-if="!weekReady" class="mt-5 text-sm text-white/60">
+        Loading Week {{ selectedWeek }}...
+      </p>
 
-      <!-- RIGHT MAIN STAGE: Selected Week 7-Day Matrix -->
-      <section class="space-y-5">
-        <p v-if="loading && !weekData" class="text-sm text-white/60">
-          Loading Week {{ selectedWeek }} workbook...
-        </p>
+      <template v-else-if="weekData">
+        <!-- Week heading -->
+        <div class="mt-3">
+          <h2 class="text-balance text-xl font-extrabold tracking-tight text-white">
+            {{ weekData.week.weekTitle }}
+          </h2>
+          <p class="mt-1 text-xs text-white/60">
+            Week {{ weekData.week.weekNumber }} · Days {{ weekData.week.startDay }}–{{
+              weekData.week.endDay
+            }}
+            · {{ phaseLabel(weekData.week.phase) }}
+          </p>
+          <p
+            v-if="weekData.week.weekNumber === 9"
+            class="mt-2 text-xs font-semibold text-emerald-300"
+          >
+            Day 62 is the Water Baptism checklist. Checking its Devotion box also marks the student
+            Baptism Ready.
+          </p>
+        </div>
 
-        <template v-else-if="weekData">
-          <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-            <div class="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand">
-                    {{ batchName }} · Week {{ weekData.week.weekNumber }} (Days
-                    {{ weekData.week.startDay }}–{{ weekData.week.endDay }})
-                  </span>
-                  <span
-                    v-if="dirty"
-                    class="rounded-[4px] border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-amber-300"
-                  >
-                    Unsaved Changes
-                  </span>
-                </div>
-                <h2 class="mt-1 text-lg font-extrabold text-white">
-                  {{ weekData.week.weekTitle }}
-                </h2>
-                <p class="mt-1 text-xs text-white/55">
-                  Check each student's completed days below and save the entire week in one step.
-                  Click any day chip (D{{ weekData.week.startDay }}–D{{ weekData.week.endDay }}) to
-                  open its book prompt &amp; detailed score modal.
-                </p>
-                <p
-                  v-if="weekData.week.weekNumber === 9"
-                  class="mt-2 text-xs font-semibold text-emerald-300"
-                >
-                  Week 9 includes Day 62 (Water Baptism Readiness Checklist) — checking Day 62
-                  automatically sets the student's Baptism Ready milestone.
-                </p>
-              </div>
-
-              <div
-                v-if="canManageActivities && visibleRows.length > 0"
-                class="flex flex-wrap items-center gap-2"
-              >
-                <button
-                  type="button"
-                  class="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.1em] text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-                  @click="checkAllStudentsWeek"
-                >
-                  {{
-                    genderFilter === 'all'
-                      ? 'Check All (7 Days)'
-                      : `Check All ${genderFilter} (7 Days)`
-                  }}
-                </button>
-                <button
-                  type="button"
-                  :disabled="savingWeek"
-                  class="rounded-[4px] bg-brand px-4 py-2 text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
-                  @click="saveWeekChecks"
-                >
-                  {{
-                    savingWeek
-                      ? 'Saving Week...'
-                      : `Save Week ${weekData.week.weekNumber} Checks`
-                  }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Interactive 7-Day Guide Strip (Opens Modal) -->
-            <div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-4">
-              <span class="mr-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-white/45">
-                Day Guide:
-              </span>
+        <details class="group mt-3 rounded-[5px] border border-white/10 bg-[#111111]">
+          <summary
+            class="flex min-h-11 items-center justify-between gap-3 px-3 text-xs font-extrabold text-white/75 hover:text-white cursor-pointer"
+          >
+            Day lessons, Bible chapters &amp; detailed scores
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="h-4 w-4 shrink-0 group-open:rotate-180"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </summary>
+          <ul class="grid gap-x-3 border-t border-white/10 p-1.5 md:grid-cols-2">
+            <li v-for="d in weekData.days" :key="d.dayNumber">
               <button
-                v-for="d in weekData.days"
-                :key="d.dayNumber"
                 type="button"
-                :class="[
-                  'rounded-[4px] border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.1em] transition cursor-pointer',
-                  d.dayNumber === 62
-                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:border-brand'
-                    : 'border-white/15 bg-black/40 text-white/75 hover:border-brand hover:text-brand',
-                ]"
+                class="flex min-h-11 w-full items-center gap-3 rounded-[4px] px-2 text-left text-sm font-bold text-white/85 hover:bg-white/8 cursor-pointer"
                 @click="inspectedDayNumber = d.dayNumber"
               >
-                D{{ d.dayNumber }}{{ d.dayNumber === 62 ? ' · Baptism' : '' }}
+                <span class="w-14 shrink-0 text-xs font-extrabold text-brand tabular-nums">
+                  Day {{ d.dayNumber }}
+                </span>
+                {{ d.dayTitle }}
               </button>
-            </div>
+            </li>
+          </ul>
+        </details>
 
-            <p
-              v-if="matrixRows.length === 0"
-              class="mt-5 rounded-[4px] border border-white/10 bg-black/40 p-6 text-sm text-white/55"
+        <p
+          v-if="matrixRows.length === 0"
+          class="mt-5 rounded-[6px] border border-white/10 bg-[#111111] p-6 text-sm text-white/60"
+        >
+          Enroll students in this batch first to check their weekly workbook lessons.
+        </p>
+
+        <template v-else>
+          <!-- Find & filter -->
+          <div
+            ref="toolsEl"
+            class="-mx-1 mt-2 flex flex-wrap items-center gap-3 px-1 py-2 [--lc-pin-top:calc(var(--lc-head-h)+var(--lc-strip-h))] sm:[@media(min-height:760px)]:lc-pin"
+          >
+            <input
+              v-model="searchQuery"
+              type="search"
+              placeholder="Search name or code..."
+              aria-label="Search students by name or code"
+              class="h-11 w-full rounded-[4px] border border-white/15 bg-[#111111] px-3 text-sm text-white focus:border-brand focus:outline-none sm:w-64"
+            />
+            <LifeClassGenderFilter v-model="genderFilter" :students="matrixStudents" />
+            <button
+              v-if="canManageActivities && genderRows.length > 0 && !searchQuery.trim()"
+              type="button"
+              :disabled="savingWeek"
+              class="h-11 rounded-[4px] border border-white/15 px-3 text-xs font-extrabold text-white/75 hover:text-white cursor-pointer sm:ml-auto"
+              @click="checkAllStudentsWeek"
             >
-              Enroll students in this batch first to check their weekly workbook lessons.
-            </p>
+              Check all{{ genderFilter === 'all' ? '' : ` ${genderFilter}` }} students
+            </button>
+          </div>
 
-            <!-- Gender Filter -->
-            <div v-else class="mt-5 flex flex-wrap items-center gap-3">
-              <LifeClassGenderFilter v-model="genderFilter" :students="matrixStudents" />
-              <p
-                v-if="canManageActivities && genderFilter !== 'all' && visibleRows.length > 0"
-                class="text-xs text-white/55"
-              >
-                Save records the {{ genderFilter }} students, plus any changes you made to others.
-              </p>
-            </div>
+          <p v-if="canManageActivities" class="mt-2 text-xs text-white/60">
+            Tap each box the student finished. Boxes left empty are saved as 0.
+            <template v-if="genderFilter !== 'all'">
+              Save records the {{ genderFilter }} students, plus any changes you made to others.
+            </template>
+          </p>
+          <p v-if="hasUncounted" class="mt-1 text-xs font-semibold text-amber-300">
+            This week was saved before Bible and Prayer were added. Rows with dashed boxes don't
+            count in the grade{{ canManageActivities ? ' until you tick one' : '' }}.
+          </p>
 
-            <p
-              v-if="matrixRows.length > 0 && visibleRows.length === 0"
-              class="mt-5 rounded-[4px] border border-white/10 bg-black/40 p-6 text-sm text-white/55"
-            >
-              No {{ genderFilter }} students in this batch. Set a student's gender in the Students
-              tab.
-            </p>
+          <div v-if="shownRows.length > 0" ref="listEl" class="lc-list">
+            <!-- Phones: one card per student -->
+            <ul class="mt-3 grid gap-1.5 md:hidden">
+              <LifeClassWorkbookCard
+                v-for="row in shownRows"
+                :key="row.student.id"
+                :student="row.student"
+                :days="weekData.days"
+                :checks="row.checks"
+                :uncounted-parts="row.uncountedParts"
+                :read-only="!canManageActivities"
+                :disabled="savingWeek"
+                @toggle-day="(part, dayIdx) => toggleBox(row, part, dayIdx)"
+                @toggle-part="togglePart(row, $event)"
+                @toggle-all="toggleStudent(row)"
+              />
+            </ul>
 
-            <!-- STUDENT × 7-DAY MATRIX TABLE (Zero Jump) -->
-            <div v-if="visibleRows.length > 0" class="mt-5 overflow-x-auto rounded-[4px] border border-white/10">
-              <table class="w-full min-w-[680px] border-collapse text-left text-xs">
+            <!-- Tablets & desktop: three rows per student -->
+            <div class="mt-3 hidden rounded-[6px] border border-white/10 bg-[#111111] md:block">
+              <table class="w-full border-collapse text-left text-sm">
                 <thead>
-                  <tr class="border-b border-white/10 bg-black/40 text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/55">
-                    <th class="px-4 py-3">Student</th>
+                  <tr class="text-xs font-bold text-white/65">
+                    <th scope="col" class="py-2 pl-4 pr-2">Student</th>
+                    <th scope="col" class="w-20"><span class="sr-only">Part</span></th>
                     <th
                       v-for="d in weekData.days"
                       :key="d.dayNumber"
-                      class="px-2 py-3 text-center"
+                      scope="col"
+                      class="w-[8.5%] py-2 text-center"
                     >
                       <button
                         type="button"
-                        :title="`View Day ${d.dayNumber}: ${d.dayTitle}`"
-                        class="rounded-[3px] px-1.5 py-0.5 font-extrabold hover:text-brand cursor-pointer"
+                        :title="`Day ${d.dayNumber}: ${d.dayTitle}`"
+                        :aria-label="`Day ${d.dayNumber} lesson`"
+                        class="h-9 w-11 rounded-[3px] font-extrabold tabular-nums hover:text-brand cursor-pointer"
                         @click="inspectedDayNumber = d.dayNumber"
                       >
                         D{{ d.dayNumber }}
                       </button>
                     </th>
-                    <th v-if="canManageActivities" class="px-2 py-3 text-center">Quick</th>
-                    <th class="px-4 py-3 text-right">Week Progress</th>
+                    <th scope="col" class="w-20 py-2 pl-2 pr-4 text-right">Done</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-white/8">
-                  <tr
-                    v-for="row in visibleRows"
-                    :key="row.student.id"
-                    class="hover:bg-white/[0.02]"
-                  >
-                    <td class="px-4 py-3">
-                      <p class="font-extrabold text-white">{{ row.student.fullName }}</p>
-                      <p class="font-mono text-[10px] text-white/45">
-                        {{ row.student.studentCode }}
-                      </p>
-                    </td>
-
-                    <td
-                      v-for="(d, dayIdx) in weekData.days"
-                      :key="d.dayNumber"
-                      class="px-1.5 py-3 text-center"
-                    >
-                      <button
-                        v-if="canManageActivities"
-                        type="button"
-                        :aria-label="`${row.student.fullName} Day ${d.dayNumber}`"
-                        :aria-pressed="row.checkedDays[dayIdx]"
-                        :title="`Day ${d.dayNumber}: ${d.dayTitle}`"
-                        :class="[
-                          'inline-flex h-8 w-8 items-center justify-center rounded-[4px] border text-xs font-extrabold transition cursor-pointer',
-                          row.checkedDays[dayIdx]
-                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
-                            : 'border-white/15 bg-black/40 text-white/35 hover:border-brand hover:text-brand',
-                        ]"
-                        @click="toggleCell(row, dayIdx)"
-                      >
-                        {{ row.checkedDays[dayIdx] ? '✓' : '' }}
-                      </button>
-
-                      <span
-                        v-else
-                        :class="[
-                          'inline-flex h-7 w-7 items-center justify-center rounded-[4px] border text-[11px] font-extrabold',
-                          row.checkedDays[dayIdx]
-                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                            : 'border-white/12 bg-white/5 text-white/35',
-                        ]"
-                      >
-                        {{ row.checkedDays[dayIdx] ? '✓' : '—' }}
-                      </span>
-                    </td>
-
-                    <td v-if="canManageActivities" class="px-2 py-3 text-center">
-                      <button
-                        type="button"
-                        class="rounded-[4px] border border-white/15 px-2 py-1 text-[10px] font-extrabold uppercase tracking-[0.08em] text-white/75 hover:border-brand hover:text-brand cursor-pointer"
-                        @click="toggleStudentAll7(row)"
-                      >
-                        {{ row.checkedDays.every(Boolean) ? 'Clear' : 'All 7' }}
-                      </button>
-                    </td>
-
-                    <td class="px-4 py-3 text-right">
-                      <span
-                        :class="[
-                          'inline-block rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-extrabold',
-                          rowPercent(row) >= 85
-                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
-                            : rowPercent(row) >= 75
-                              ? 'border-brand/45 bg-brand/15 text-brand'
-                              : rowCheckedCount(row) > 0
-                                ? 'border-red-500/40 bg-red-500/15 text-red-300'
-                                : 'border-white/15 bg-white/5 text-white/50',
-                        ]"
-                      >
-                        {{ rowCheckedCount(row) }}/{{ row.checkedDays.length }} ({{ rowPercent(row) }}%)
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
+                <LifeClassWorkbookRow
+                  v-for="row in shownRows"
+                  :key="row.student.id"
+                  :student="row.student"
+                  :days="weekData.days"
+                  :checks="row.checks"
+                  :uncounted-parts="row.uncountedParts"
+                  :read-only="!canManageActivities"
+                  :disabled="savingWeek"
+                  @toggle-day="(part, dayIdx) => toggleBox(row, part, dayIdx)"
+                  @toggle-part="togglePart(row, $event)"
+                  @toggle-all="toggleStudent(row)"
+                />
               </table>
             </div>
           </div>
-
-          <!-- CUSTOM ACTIVITIES FOR THIS WEEK -->
-          <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-brand">
-                  Extra Tasks · Week {{ weekData.week.weekNumber }}
-                </p>
-                <h3 class="text-sm font-extrabold text-white">
-                  Custom Activities ({{ weekData.customActivities.length }})
-                </h3>
-              </div>
-
+          <p
+            v-else
+            class="mt-3 rounded-[6px] border border-white/10 bg-[#111111] p-6 text-sm text-white/60"
+          >
+            <template v-if="searchQuery.trim()">
+              No student matches “{{ searchQuery.trim() }}”.
               <button
-                v-if="canManageActivities"
                 type="button"
-                class="rounded-[4px] border border-brand/50 bg-brand/15 px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.11em] text-brand hover:bg-brand hover:text-ink cursor-pointer"
-                @click="showCustomCreateModal = true"
+                class="font-extrabold text-brand underline cursor-pointer"
+                @click="searchQuery = ''"
               >
-                + Add Custom Activity
+                Clear search
               </button>
-            </div>
+            </template>
+            <template v-else>
+              No {{ genderFilter }} students in this batch. Set a student's gender in the Students
+              tab.
+            </template>
+          </p>
 
-            <p
-              v-if="weekData.customActivities.length === 0"
-              class="mt-3 text-xs text-white/50"
-            >
-              No extra custom activities added for Week {{ weekData.week.weekNumber }} yet. Use the
-              7-day grid above for standard 63-Day LifeClass workbook lessons.
-            </p>
-
-            <div v-else class="mt-4 grid gap-3 md:grid-cols-2">
-              <article
-                v-for="act in weekData.customActivities"
-                :key="act.id"
-                class="flex flex-col justify-between gap-3 rounded-[4px] border border-white/10 bg-black/40 p-4"
-              >
-                <div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="rounded-[4px] border border-white/15 bg-white/8 px-2 py-0.5 text-[10px] font-bold uppercase text-white/75">
-                      {{ ACTIVITY_TYPE_LABELS[act.activityType] }}
-                    </span>
-                    <span class="text-[10px] font-bold text-white/50">
-                      Checked {{ act.checkedCount ?? 0 }}/{{ act.totalStudents ?? 0 }}
-                    </span>
-                  </div>
-                  <h4 class="mt-1.5 text-sm font-extrabold text-white">{{ act.title }}</h4>
-                  <p class="mt-1 line-clamp-2 text-xs text-white/65">{{ act.instructions }}</p>
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    class="rounded-[4px] bg-brand px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.1em] text-ink hover:bg-brand-hover cursor-pointer"
-                    @click="openActivityDetailById(act.id)"
-                  >
-                    {{ canManageActivities ? 'Check Answers' : 'View Scores' }}
-                  </button>
-                  <AdminActionMenu
-                    :items="activityMenuItems"
-                    :label="`More actions for ${act.title}`"
-                    size="sm"
-                    @select="handleActivityAction($event, act)"
-                  />
-                </div>
-              </article>
-            </div>
-          </div>
+          <LifeClassSaveBar
+            v-if="canManageActivities"
+            button-only
+            :read-only="false"
+            :saving="savingWeek"
+            :can-save="canSave"
+            :dirty="dirty"
+            :just-saved="justSaved"
+            :has-unrecorded="hasUnrecorded"
+            :error="saveError"
+            :save-noun="`Week ${selectedWeek}`"
+            @save="saveWeekChecks"
+          />
         </template>
-      </section>
-    </div>
+
+        <!-- Extra tasks for this week -->
+        <section class="mt-8">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 class="text-base font-extrabold text-white">
+              Extra tasks for Week {{ weekData.week.weekNumber }}
+            </h3>
+            <button
+              v-if="canManageActivities"
+              type="button"
+              class="h-11 rounded-[4px] border border-white/15 px-3 text-xs font-extrabold text-white/75 hover:text-white cursor-pointer"
+              @click="showCustomCreateModal = true"
+            >
+              + Add task
+            </button>
+          </div>
+
+          <p v-if="weekData.customActivities.length === 0" class="mt-1 text-xs text-white/60">
+            {{
+              canManageActivities
+                ? 'None yet. Use this for quizzes or work outside the 63-Day book.'
+                : 'None this week.'
+            }}
+          </p>
+
+          <div v-else class="mt-3 grid gap-3 md:grid-cols-2">
+            <article
+              v-for="act in weekData.customActivities"
+              :key="act.id"
+              class="flex flex-col justify-between gap-3 rounded-[6px] border border-white/10 bg-[#111111] p-4"
+            >
+              <div>
+                <p class="text-xs text-white/60">
+                  {{ ACTIVITY_TYPE_LABELS[act.activityType] }} · {{ act.checkedCount ?? 0 }} of
+                  {{ act.totalStudents ?? 0 }} checked
+                </p>
+                <h4 class="mt-1 text-sm font-extrabold text-white">{{ act.title }}</h4>
+                <p class="mt-1 line-clamp-2 text-xs text-white/65">{{ act.instructions }}</p>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  class="h-11 rounded-[4px] border border-brand/50 bg-brand/15 px-4 text-xs font-extrabold text-brand hover:bg-brand hover:text-ink cursor-pointer"
+                  @click="openActivityDetailById(act.id)"
+                >
+                  {{ canManageActivities ? 'Check answers' : 'View scores' }}
+                </button>
+                <AdminActionMenu
+                  :items="activityMenuItems"
+                  :label="`More actions for ${act.title}`"
+                  size="md"
+                  @select="handleActivityAction($event, act)"
+                />
+              </div>
+            </article>
+          </div>
+        </section>
+      </template>
+    </template>
 
     <!-- DAY GUIDE MODAL -->
     <AdminModal
@@ -814,13 +904,13 @@ defineExpose({ loadWeek })
       <template #badges>
         <span
           v-if="inspectedDay"
-          class="rounded-[4px] bg-brand px-2 py-0.5 text-[10px] font-extrabold uppercase text-ink"
+          class="rounded-[4px] bg-brand px-2 py-0.5 text-[11px] font-extrabold uppercase text-ink"
         >
           Day {{ inspectedDay.dayNumber }}
         </span>
         <span
           v-if="inspectedDay?.dayNumber === 62"
-          class="rounded-[4px] border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-emerald-300"
+          class="rounded-[4px] border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-extrabold uppercase text-emerald-300"
         >
           Water Baptism Checklist
         </span>
@@ -828,7 +918,7 @@ defineExpose({ loadWeek })
 
       <div v-if="inspectedDay" class="space-y-4">
         <div class="rounded-[4px] border border-brand/40 bg-[#15120d] p-4">
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-brand">
+          <p class="text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand">
             Live the Lesson (Workbook Activity)
           </p>
           <p class="mt-1.5 text-sm leading-relaxed text-white/85">
@@ -838,7 +928,7 @@ defineExpose({ loadWeek })
 
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-            <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-white/50">
+            <p class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/50">
               Remember the Lesson
             </p>
             <p class="mt-1.5 text-xs italic leading-relaxed text-white/80">
@@ -846,7 +936,7 @@ defineExpose({ loadWeek })
             </p>
           </div>
           <div class="rounded-[4px] border border-white/10 bg-black/40 p-4">
-            <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-white/50">
+            <p class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/50">
               Study the Word
             </p>
             <p class="mt-1.5 text-xs font-semibold leading-relaxed text-white/80">
@@ -859,7 +949,7 @@ defineExpose({ loadWeek })
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="inspectedDayNumber = null"
         >
           Close
@@ -867,10 +957,10 @@ defineExpose({ loadWeek })
         <button
           v-if="inspectedDay"
           type="button"
-          class="rounded-[4px] bg-brand px-4 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-ink hover:bg-brand-hover cursor-pointer"
+          class="rounded-[4px] bg-brand px-4 py-2 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
           @click="openDetailedDayEditor(inspectedDay)"
         >
-          {{ canManageActivities ? 'Detailed Notes & Scores →' : 'View Answers & Scores →' }}
+          {{ canManageActivities ? 'Notes & Scores' : 'View Scores' }}
         </button>
       </template>
     </AdminModal>
@@ -893,52 +983,77 @@ defineExpose({ loadWeek })
       </p>
       <div v-else-if="checkingActivity" class="space-y-3">
         <div
+          class="hidden gap-3 px-3.5 text-xs font-bold text-white/60 lg:grid lg:grid-cols-[170px_135px_1fr_80px_170px]"
+          aria-hidden="true"
+        >
+          <span>Student</span>
+          <span>Status</span>
+          <span>Answer</span>
+          <span>Score</span>
+          <span>Remarks</span>
+        </div>
+        <div
           v-for="row in checkRows"
           :key="row.student.id"
           class="grid gap-3 rounded-[4px] border border-white/10 bg-black/40 p-3.5 lg:grid-cols-[170px_135px_1fr_80px_170px]"
         >
           <div>
             <p class="text-xs font-extrabold text-white">{{ row.student.fullName }}</p>
-            <p class="font-mono text-[10px] text-white/45">{{ row.student.studentCode }}</p>
+            <p class="font-mono text-[11px] text-white/45">{{ row.student.studentCode }}</p>
           </div>
 
           <template v-if="canManageActivities">
-            <select
-              v-model="row.status"
-              class="rounded-[4px] border border-white/15 bg-[#090909] px-2.5 py-1.5 text-xs font-bold text-white"
-            >
-              <option value="pending">Pending</option>
-              <option value="submitted">Submitted</option>
-              <option value="checked">Checked ✓</option>
-              <option value="needs_revision">Needs Revision</option>
-            </select>
-            <input
-              v-model="row.answerText"
-              type="text"
-              placeholder="Student book answer / summary..."
-              class="rounded-[4px] border border-white/15 bg-black/50 px-3 py-1.5 text-xs text-white"
-            />
-            <input
-              v-model.number="row.score"
-              type="number"
-              min="0"
-              :max="checkingActivity.maxScore"
-              placeholder="Score"
-              class="rounded-[4px] border border-white/15 bg-black/50 px-2.5 py-1.5 text-xs text-white"
-            />
-            <input
-              v-model="row.remarks"
-              type="text"
-              placeholder="Remarks..."
-              class="rounded-[4px] border border-white/15 bg-black/50 px-3 py-1.5 text-xs text-white"
-            />
+            <label class="block">
+              <span class="mb-1 block text-xs font-bold text-white/60 lg:sr-only">Status</span>
+              <select
+                v-model="row.status"
+                class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-2.5 py-1.5 text-xs font-bold text-white"
+              >
+                <option value="pending">Pending</option>
+                <option value="submitted">Submitted</option>
+                <option value="checked">Checked ✓</option>
+                <option value="needs_revision">Needs Revision</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs font-bold text-white/60 lg:sr-only">Answer</span>
+              <input
+                v-model="row.answerText"
+                type="text"
+                placeholder="Student book answer / summary..."
+                class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-1.5 text-xs text-white"
+              />
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs font-bold text-white/60 lg:sr-only">
+                Score (out of {{ checkingActivity.maxScore }})
+              </span>
+              <input
+                v-model.number="row.score"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                :max="checkingActivity.maxScore"
+                placeholder="–"
+                class="w-full rounded-[4px] border border-white/15 bg-black/50 px-2.5 py-1.5 text-xs text-white"
+              />
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs font-bold text-white/60 lg:sr-only">Remarks</span>
+              <input
+                v-model="row.remarks"
+                type="text"
+                placeholder="Remarks..."
+                class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-1.5 text-xs text-white"
+              />
+            </label>
           </template>
 
           <template v-else>
             <div>
               <span
                 :class="[
-                  'inline-block rounded-[4px] border px-2 py-0.5 text-[10px] font-extrabold uppercase',
+                  'inline-block rounded-[4px] border px-2 py-0.5 text-[11px] font-extrabold uppercase',
                   recordStatusClass(row.status),
                 ]"
               >
@@ -959,7 +1074,7 @@ defineExpose({ loadWeek })
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="closeDetailModal"
         >
           Close
@@ -967,19 +1082,19 @@ defineExpose({ loadWeek })
         <button
           v-if="canManageActivities && checkingActivity && checkRows.length > 0"
           type="button"
-          class="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-extrabold uppercase tracking-[0.1em] text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+          class="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-sm font-extrabold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
           @click="markAllDetailedChecked"
         >
-          Mark All Checked
+          Check All {{ checkRows.length }}
         </button>
         <button
           v-if="canManageActivities && checkingActivity && checkRows.length > 0"
           type="button"
           :disabled="checkingSaving"
-          class="rounded-[4px] bg-brand px-5 py-2 text-xs font-extrabold uppercase tracking-[0.13em] text-ink hover:bg-brand-hover cursor-pointer"
+          class="rounded-[4px] bg-brand px-5 py-2 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
           @click="saveDetailedChecks"
         >
-          {{ checkingSaving ? 'Saving...' : 'Save Detailed Scores' }}
+          {{ checkingSaving ? 'Saving...' : 'Save Scores' }}
         </button>
       </template>
     </AdminModal>
@@ -994,13 +1109,11 @@ defineExpose({ loadWeek })
     >
       <form id="add-custom-act-form" class="space-y-4" @submit.prevent="createCustomActivity">
         <div class="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-              Activity Type
-            </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Activity Type</span>
             <select
               v-model="customForm.activityType"
-              class="w-full rounded-[4px] border border-white/15 bg-[#090909] px-3 py-2 text-xs text-white"
+              :class="lifeclassFieldClass"
             >
               <option value="reflection">Reflection</option>
               <option value="quiz">Review Quiz</option>
@@ -1008,62 +1121,54 @@ defineExpose({ loadWeek })
               <option value="bible_reading">Study the Word</option>
               <option value="custom">Custom Activity</option>
             </select>
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-              Max Score
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Max Score</span>
             <input
               v-model.number="customForm.maxScore"
               type="number"
               min="1"
               max="100"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white"
+              :class="lifeclassFieldClass"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-              Due Date (Optional)
-            </label>
+          </label>
+          <label class="block">
+            <span :class="lifeclassLabelClass">Due Date</span>
             <input
               v-model="customForm.dueDate"
               type="date"
-              class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-xs text-white"
+              :class="lifeclassFieldClass"
             />
-          </div>
+          </label>
         </div>
 
-        <div>
-          <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-            Activity Title *
-          </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Activity Title (required)</span>
           <input
             v-model="customForm.title"
             type="text"
             placeholder="e.g. Week 1 Memory Verse Quiz"
             required
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2.5 text-sm text-white"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
 
-        <div>
-          <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-            Instructions / Questions *
-          </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Instructions / Questions (required)</span>
           <textarea
             v-model="customForm.instructions"
             rows="3"
             placeholder="Enter activity instructions or questions for students..."
             required
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
       </form>
 
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="showCustomCreateModal = false"
         >
           Cancel
@@ -1072,7 +1177,7 @@ defineExpose({ loadWeek })
           type="submit"
           form="add-custom-act-form"
           :disabled="creatingCustom"
-          class="rounded-[4px] bg-brand px-5 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-ink hover:bg-brand-hover cursor-pointer"
+          class="rounded-[4px] bg-brand px-5 py-2 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
         >
           {{ creatingCustom ? 'Saving...' : `Add to Week ${selectedWeek} →` }}
         </button>
@@ -1093,34 +1198,30 @@ defineExpose({ loadWeek })
         class="space-y-4"
         @submit.prevent="saveActivityEdit"
       >
-        <div>
-          <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-            Title *
-          </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Title (required)</span>
           <input
             v-model="editingActivity.title"
             type="text"
             required
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2.5 text-sm text-white"
+            :class="lifeclassFieldClass"
           />
-        </div>
-        <div>
-          <label class="mb-1 block text-[10px] font-extrabold uppercase text-white/60">
-            Instructions *
-          </label>
+        </label>
+        <label class="block">
+          <span :class="lifeclassLabelClass">Instructions (required)</span>
           <textarea
             v-model="editingActivity.instructions"
             rows="3"
             required
-            class="w-full rounded-[4px] border border-white/15 bg-black/50 px-3 py-2 text-sm text-white"
+            :class="lifeclassFieldClass"
           />
-        </div>
+        </label>
       </form>
 
       <template #footer>
         <button
           type="button"
-          class="rounded-[4px] border border-white/15 px-4 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+          class="rounded-[4px] border border-white/15 px-4 py-2 text-sm font-extrabold text-white/80 hover:text-white cursor-pointer"
           @click="editingActivity = null"
         >
           Cancel
@@ -1128,7 +1229,7 @@ defineExpose({ loadWeek })
         <button
           type="submit"
           form="edit-custom-act-form"
-          class="rounded-[4px] bg-brand px-5 py-2 text-xs font-extrabold uppercase tracking-[0.12em] text-ink hover:bg-brand-hover cursor-pointer"
+          class="rounded-[4px] bg-brand px-5 py-2 text-sm font-extrabold text-ink hover:bg-brand-hover cursor-pointer"
         >
           Save Changes
         </button>

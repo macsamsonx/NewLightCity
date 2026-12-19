@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
       :aria-expanded="isOpen"
       :class="[
         'inline-flex items-center justify-center rounded-[4px] border transition cursor-pointer',
-        size === 'md' ? 'h-[31px] w-[31px]' : 'h-[26px] w-[26px]',
+        size === 'md' ? 'h-11 w-11 lg:h-9 lg:w-9' : 'h-11 w-11 lg:h-8 lg:w-8',
         isOpen
           ? 'border-brand bg-brand/15 text-brand'
           : 'border-white/15 bg-white/5 text-white/75 hover:border-brand hover:bg-brand/10 hover:text-brand',
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
           role="menuitem"
           :disabled="item.disabled"
           :class="[
-            'flex w-full items-center gap-2.5 rounded-[4px] px-2.5 py-2 text-left text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+            'flex min-h-11 w-full items-center gap-2.5 rounded-[4px] px-2.5 py-2 text-left text-sm font-bold lg:min-h-9 lg:text-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
             item.tone === 'danger'
               ? 'text-red-300 hover:bg-red-500/15'
               : 'text-white/85 hover:bg-white/8 hover:text-white',

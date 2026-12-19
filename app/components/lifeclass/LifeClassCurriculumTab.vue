@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { LifeClassCurriculumDay } from '../../../shared/types/admin'
+import LifeClassStrip from './LifeClassStrip.vue'
 
 const props = defineProps<{
   days: LifeClassCurriculumDay[]
   activeBatchId: number | null
   activeBatchName: string
+  currentWeek: number
   canManageActivities: boolean
 }>()
 
@@ -14,28 +16,46 @@ const emit = defineEmits<{
   notice: [payload: { type: 'success' | 'error'; text: string }]
 }>()
 
-const phaseFilter = ref<'all' | 'pre_encounter' | 'encounter' | 'post_encounter'>('all')
-const weekFilter = ref<number | 'all'>('all')
+const selectedWeek = ref(props.currentWeek)
 const search = ref('')
 const assigningDay = ref<number | null>(null)
 const recentlyAssigned = ref<number[]>([])
 
-const filteredDays = computed(() => {
+watch(
+  () => props.activeBatchId,
+  () => {
+    selectedWeek.value = props.currentWeek
+  },
+)
+
+const weekItems = computed(() =>
+  Array.from({ length: 9 }, (_, i) => {
+    const days = props.days.filter((d) => d.weekNumber === i + 1)
+    return {
+      id: i + 1,
+      label: `Week ${i + 1}`,
+      detail: `Days ${days[0]?.dayNumber}–${days.at(-1)?.dayNumber}`,
+    }
+  }),
+)
+
+// One week at a time; searching looks through all 63 days.
+const shownDays = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return props.days.filter((d) => {
-    if (phaseFilter.value !== 'all' && d.phase !== phaseFilter.value) return false
-    if (weekFilter.value !== 'all' && d.weekNumber !== weekFilter.value) return false
-    if (!q) return true
-    return (
-      d.dayTitle.toLowerCase().includes(q) ||
-      d.weekTitle.toLowerCase().includes(q) ||
-      d.liveTheLesson.toLowerCase().includes(q) ||
-      d.rememberLesson.toLowerCase().includes(q) ||
-      d.bibleReadings.toLowerCase().includes(q) ||
-      `day ${d.dayNumber}`.includes(q)
-    )
-  })
+  if (!q) return props.days.filter((d) => d.weekNumber === selectedWeek.value)
+  return props.days.filter(
+    (d) =>
+      `day ${d.dayNumber}` === q ||
+      [d.dayTitle, d.weekTitle, d.liveTheLesson, d.rememberLesson, d.bibleReadings].some((text) =>
+        text.toLowerCase().includes(q),
+      ),
+  )
 })
+
+function selectWeek(week: number) {
+  search.value = ''
+  selectedWeek.value = week
+}
 
 async function assignToBatch(day: LifeClassCurriculumDay) {
   if (!props.activeBatchId) {
@@ -79,128 +99,105 @@ function phaseLabel(phase: LifeClassCurriculumDay['phase']): string {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Header & Filters -->
-    <div class="rounded-[6px] border border-white/10 bg-[#111111] p-5">
-      <div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <p v-if="days.length === 0" class="text-sm text-white/60">
+      Loading lessons. If nothing appears, reload the page.
+    </p>
+
+    <template v-else>
+      <input
+        v-model="search"
+        type="search"
+        placeholder="Search all 63 lessons..."
+        aria-label="Search all 63 lessons by day, title or scripture"
+        class="mb-4 h-11 w-full rounded-[4px] border border-white/15 bg-[#111111] px-3 text-sm text-white focus:border-brand focus:outline-none sm:w-80"
+      />
+
+      <LifeClassStrip
+        :items="weekItems"
+        :selected-id="search.trim() ? null : selectedWeek"
+        label="Choose a week"
+        @select="selectWeek"
+      />
+
+      <p v-if="search.trim()" role="status" class="mt-3 text-sm text-white/65">
+        {{ shownDays.length }} {{ shownDays.length === 1 ? 'lesson matches' : 'lessons match' }}
+        “{{ search.trim() }}”
+      </p>
+      <div v-else-if="shownDays[0]" class="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p class="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand">
-            G12 LifeClass Student Book · 9 Weeks · 63 Days
-          </p>
-          <h2 class="mt-1 text-lg font-extrabold text-white">
-            Complete 63-Day Curriculum &amp; Daily Activities
+          <h2 class="text-balance text-xl font-extrabold tracking-tight text-white">
+            {{ shownDays[0].weekTitle }}
           </h2>
-          <p class="mt-1 text-xs text-white/55">
-            Pre-Encounter (Weeks 1–4), Encounter Weekend (Week 5), and Post-Encounter through Water
-            Baptism Readiness (Weeks 6–9).
+          <p class="mt-1 text-xs text-white/60">
+            Week {{ selectedWeek }} · {{ phaseLabel(shownDays[0].phase) }}
           </p>
         </div>
-
-        <input
-          v-model="search"
-          type="text"
-          placeholder="Search day, lesson, or scripture..."
-          class="w-64 rounded-[4px] border border-white/15 bg-black/50 px-3.5 py-2 text-xs text-white focus:border-brand focus:outline-none"
-        />
-      </div>
-
-      <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
         <button
-          v-for="p in ([
-            { id: 'all', label: 'All 63 Days' },
-            { id: 'pre_encounter', label: 'Pre-Encounter (W1–4)' },
-            { id: 'encounter', label: 'Encounter (W5)' },
-            { id: 'post_encounter', label: 'Post-Encounter (W6–9)' },
-          ] as const)"
-          :key="p.id"
+          v-if="activeBatchId"
           type="button"
-          :class="[
-            'rounded-[4px] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.1em] cursor-pointer',
-            phaseFilter === p.id
-              ? 'bg-brand text-ink'
-              : 'border border-white/15 bg-black/40 text-white/70 hover:text-white',
-          ]"
-          @click="
-            phaseFilter = p.id;
-            weekFilter = 'all'
-          "
+          class="h-11 rounded-[4px] border border-brand/50 bg-brand/15 px-4 text-sm font-extrabold text-brand hover:bg-brand hover:text-ink cursor-pointer"
+          @click="emit('open-week', selectedWeek)"
         >
-          {{ p.label }}
+          {{ canManageActivities ? 'Check' : 'View' }} Week {{ selectedWeek }} workbooks
         </button>
-
-        <select
-          v-model="weekFilter"
-          class="ml-auto rounded-[4px] border border-white/15 bg-[#090909] px-3 py-1.5 text-xs font-bold text-white"
-        >
-          <option value="all">All Weeks (1–9)</option>
-          <option v-for="w in 9" :key="w" :value="w">Week {{ w }}</option>
-        </select>
       </div>
-    </div>
 
-    <!-- Curriculum Cards -->
-    <div class="grid gap-4 md:grid-cols-2">
-      <article
-        v-for="d in filteredDays"
-        :key="d.dayNumber"
-        class="flex flex-col justify-between gap-4 rounded-[6px] border border-white/10 bg-[#111111] p-5"
+      <ul
+        v-if="shownDays.length > 0"
+        class="mt-4 divide-y divide-white/8 rounded-[6px] border border-white/10 bg-[#111111]"
       >
-        <div class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="rounded-[4px] bg-brand px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-ink">
+        <li v-for="d in shownDays" :key="d.dayNumber">
+          <details class="group">
+            <summary
+              class="flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-white/8 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+            >
+              <span class="w-12 shrink-0 text-xs font-extrabold tabular-nums text-brand">
                 Day {{ d.dayNumber }}
               </span>
-              <span class="text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/60">
-                Week {{ d.weekNumber }} · {{ phaseLabel(d.phase) }}
+              <span class="min-w-0 flex-1 text-sm font-extrabold leading-snug text-white">
+                {{ d.dayTitle }}
+                <span v-if="search.trim()" class="block text-xs font-normal text-white/60">
+                  Week {{ d.weekNumber }}
+                </span>
+                <span
+                  v-else-if="d.dayNumber === 62"
+                  class="block text-xs font-bold text-emerald-300"
+                >
+                  Baptism checklist
+                </span>
               </span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="h-4 w-4 shrink-0 text-white/55 group-open:rotate-180"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </summary>
+            <div class="max-w-[70ch] space-y-4 px-4 pb-5 pt-1 text-sm leading-relaxed text-white/85">
+              <div>
+                <h3 class="text-xs font-bold text-white/60">Live the lesson</h3>
+                <p class="mt-0.5">{{ d.liveTheLesson }}</p>
+              </div>
+              <div>
+                <h3 class="text-xs font-bold text-white/60">Remember the lesson</h3>
+                <p class="mt-0.5">“{{ d.rememberLesson }}”</p>
+              </div>
+              <div>
+                <h3 class="text-xs font-bold text-white/60">Study the Word</h3>
+                <p class="mt-0.5">{{ d.bibleReadings }}</p>
+              </div>
             </div>
-            <span
-              v-if="d.dayNumber === 62"
-              class="rounded-[4px] border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase text-emerald-300"
-            >
-              Baptism Checklist
-            </span>
-          </div>
-
-          <div>
-            <p class="text-[11px] font-semibold text-brand">{{ d.weekTitle }}</p>
-            <h3 class="mt-0.5 text-base font-extrabold text-white">{{ d.dayTitle }}</h3>
-          </div>
-
-          <div class="rounded-[4px] border border-white/10 bg-black/45 p-3">
-            <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-brand">
-              Live the Lesson (Student Activity)
-            </p>
-            <p class="mt-1 text-xs leading-relaxed text-white/85">{{ d.liveTheLesson }}</p>
-          </div>
-
-          <div class="grid gap-2 text-xs text-white/65">
-            <p>
-              <strong class="text-white/85">Remember the Lesson:</strong> "{{ d.rememberLesson }}"
-            </p>
-            <p>
-              <strong class="text-white/85">Study the Word:</strong> {{ d.bibleReadings }}
-            </p>
-          </div>
-        </div>
-
-        <div
-          v-if="activeBatchId"
-          class="flex items-center justify-between gap-2 border-t border-white/10 pt-3"
-        >
-          <span class="text-[11px] text-white/45">
-            Week {{ d.weekNumber }} · {{ activeBatchName }}
-          </span>
-          <button
-            type="button"
-            class="rounded-[4px] border border-brand/60 bg-brand/15 px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-brand transition hover:bg-brand hover:text-ink cursor-pointer"
-            @click="emit('open-week', d.weekNumber)"
-          >
-            {{ canManageActivities ? `Check Week ${d.weekNumber} →` : `View Week ${d.weekNumber} →` }}
-          </button>
-        </div>
-      </article>
-    </div>
+          </details>
+        </li>
+      </ul>
+    </template>
   </div>
 </template>

@@ -30,6 +30,8 @@ export type LifeClassStudentStatus = 'enrolled' | 'active' | 'graduated' | 'drop
 export type LifeClassAttendanceStatus = 'present' | 'late' | 'absent' | 'excused'
 export type LifeClassActivityRecordStatus = 'pending' | 'submitted' | 'checked' | 'needs_revision'
 export type LifeClassStudentStanding = 'excellent' | 'passing' | 'at_risk' | 'ungraded'
+/** The three parts of every day in the LifeClass book, in the order the book prints them. */
+export type LifeClassWorkbookPart = 'devotion' | 'bible' | 'prayer'
 
 export interface LifeClassStudentMetrics {
   sessionsAttended: number
@@ -46,6 +48,17 @@ export interface LifeClassStudentMetrics {
   maxPossibleScore: number
   gradePercent: number | null
   standing: LifeClassStudentStanding
+}
+
+/** One of a class's 11 dated sessions, as listed with the class itself. */
+export interface LifeClassBatchSession {
+  id: number
+  sessionNumber: number
+  sessionType: 'weekly_class' | 'encounter' | 'graduation'
+  weekNumber: number | null
+  title: string
+  sessionDate: string | null
+  hasAttendance: boolean
 }
 
 export interface LifeClassBatch {
@@ -66,6 +79,7 @@ export interface LifeClassBatch {
   baptismReadyCount?: number
   attendanceRate?: number
   attendanceRecordedCount?: number
+  sessions?: LifeClassBatchSession[]
 }
 
 export interface LifeClassStudent {
@@ -157,7 +171,15 @@ export interface LifeClassWeekDayCheck {
 
 export interface LifeClassWeekStudentRow {
   student: LifeClassStudent
+  /** Devotion, the first part of each day */
   days: LifeClassWeekDayCheck[]
+  bible: LifeClassWeekDayCheck[]
+  prayer: LifeClassWeekDayCheck[]
+  /**
+   * Parts missing because this student's week was saved before the app recorded them.
+   * They stay out of the grade until someone ticks a box in them.
+   */
+  uncountedParts: LifeClassWorkbookPart[]
 }
 
 export interface LifeClassWeekChecksPayload {
@@ -216,6 +238,8 @@ export interface LifeClassActivity {
   dayNumber: number | null
   activityType:
     | 'book_live_lesson'
+    | 'book_bible_reading'
+    | 'book_prayer'
     | 'bible_reading'
     | 'reflection'
     | 'quiz'

@@ -520,6 +520,70 @@
   color: #111111;
 }
 
+/* LifeClass portal: room for the phone tab bar, and form text iPhones won't zoom into */
+.nlc-lifeclass {
+  --lc-nav-h: 0px;
+  --lc-head-h: 4.5625rem;
+  --lc-strip-h: 5.125rem;
+  --lc-page: #070707;
+  /* Space kept above a focused button so pinned rows never hide it */
+  --lc-clear-top: 6rem;
+}
+
+.nlc-lifeclass[data-admin-theme="light"] {
+  --lc-page: #f4efe5;
+}
+
+@media (min-height: 560px) {
+  .nlc-lifeclass {
+    --lc-clear-top: 11rem;
+  }
+}
+
+@media (min-width: 640px) and (min-height: 760px) {
+  .nlc-lifeclass {
+    --lc-clear-top: 17.5rem;
+  }
+}
+
+.nlc-lifeclass .lc-list :is(button, input) {
+  scroll-margin-top: var(--lc-clear-top);
+  scroll-margin-bottom: 9rem;
+}
+
+/* Keeps a row pinned under the page header while the list scrolls. Short screens, such as a
+   phone held sideways, skip it so the list keeps its room. */
+@utility lc-pin {
+  @media (min-height: 560px) {
+    position: sticky;
+    top: calc(var(--lc-pin-top, var(--lc-head-h)) - 1px);
+    z-index: 10;
+    background-color: var(--lc-page);
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 100% 0 auto;
+      height: 0.5rem;
+      background: linear-gradient(var(--lc-page), transparent);
+      pointer-events: none;
+    }
+  }
+}
+
+@media (max-width: 1023px) {
+  .nlc-lifeclass {
+    --lc-nav-h: 61px;
+  }
+
+  .nlc-lifeclass input:not([type="checkbox"]):not([type="radio"]),
+  .nlc-lifeclass select,
+  .nlc-lifeclass textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+
 /* Brand logo badge framing in Light Mode for crisp orange/white legibility */
 .nlc-admin-shell[data-admin-theme="light"] .nlc-admin-logo-wrap {
   background-color: #111111;

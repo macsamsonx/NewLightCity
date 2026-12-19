@@ -1,14 +1,22 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { requireRoles } from '../../../../utils/auth'
+import {
+  BIBLE_READING_ACTIVITY,
+  PRAYER_ACTIVITY,
+  WORKBOOK_PARTS,
+  findWorkbookActivities,
+} from '../../../../utils/lifeclassWorkbook'
 import { getDb } from '../../../../db'
 import {
   lifeclassActivities,
   lifeclassActivityRecords,
+  lifeclassBatches,
   lifeclassCurriculumDays,
   lifeclassStudents,
   lifeclassUpdates,
 } from '../../../../db/schema'
+import type { LifeClassWorkbookPart } from '../../../../../shared/types/admin'
 
 const weekChecksBodySchema = z.object({
   batchId: z.coerce.number().int().positive(),
@@ -20,7 +28,10 @@ const weekChecksBodySchema = z.object({
           .array(
             z.object({
               dayNumber: z.coerce.number().int().min(1).max(63),
+              /** Devotion */
               checked: z.boolean(),
+              bible: z.boolean().optional(),
+              prayer: z.boolean().optional(),
             }),
           )
           .min(1),
@@ -28,6 +39,37 @@ const weekChecksBodySchema = z.object({
     )
     .min(1),
 })
+
+type DayEntry = z.infer<typeof weekChecksBodySchema>['entries'][number]['days'][number]
+
+function dayValue(day: DayEntry, part: LifeClassWorkbookPart): boolean | undefined {
+  return part === 'devotion' ? day.checked : day[part]
+}
+
+function describeActivity(
+  part: LifeClassWorkbookPart,
+  day: typeof lifeclassCurriculumDays.$inferSelect,
+) {
+  if (part === 'bible') {
+    return {
+      activityType: BIBLE_READING_ACTIVITY,
+      title: `Day ${day.dayNumber}: Bible Reading`,
+      instructions: day.bibleReadings,
+    }
+  }
+  if (part === 'prayer') {
+    return {
+      activityType: PRAYER_ACTIVITY,
+      title: `Day ${day.dayNumber}: Prayer`,
+      instructions: 'Prayer Life: what the student prayed for today.',
+    }
+  }
+  return {
+    activityType: day.dayNumber === 62 ? 'baptism_checklist' : 'book_live_lesson',
+    title: `Day ${day.dayNumber}: ${day.dayTitle}`,
+    instructions: `Live the Lesson:\n${day.liveTheLesson}\n\nRemember the Lesson:\n"${day.rememberLesson}"\n\nStudy the Word:\n${day.bibleReadings}`,
+  }
+}
 
 export default defineEventHandler(async (event) => {
   const actor = await requireRoles(event, ['lifeclass_admin', 'lifeclass_coordinator'])
@@ -61,121 +103,147 @@ export default defineEventHandler(async (event) => {
   }
 
   const dayNumbers = weekCurriculumDays.map((d) => d.dayNumber)
-  const existingActivities = await db
-    .select()
-    .from(lifeclassActivities)
-    .where(
-      and(
-        eq(lifeclassActivities.batchId, batchId),
-        inArray(lifeclassActivities.dayNumber, dayNumbers),
-      ),
-    )
+  const entries = parsed.data.entries
 
-  // Map dayNumber -> { id, maxScore }, auto-provisioning any missing book days cleanly
-  const activityByDay = new Map<number, { id: number; maxScore: number }>()
-  for (const act of existingActivities) {
-    if (act.dayNumber !== null && !activityByDay.has(act.dayNumber)) {
-      activityByDay.set(act.dayNumber, { id: act.id, maxScore: act.maxScore })
-    }
-  }
-
-  for (const day of weekCurriculumDays) {
-    if (!activityByDay.has(day.dayNumber)) {
-      const [res] = await db.insert(lifeclassActivities).values({
-        batchId,
-        weekNumber: day.weekNumber,
-        dayNumber: day.dayNumber,
-        activityType: day.dayNumber === 62 ? 'baptism_checklist' : 'book_live_lesson',
-        title: `Day ${day.dayNumber}: ${day.dayTitle}`,
-        instructions: `Live the Lesson:\n${day.liveTheLesson}\n\nRemember the Lesson:\n"${day.rememberLesson}"\n\nStudy the Word:\n${day.bibleReadings}`,
-        maxScore: 10,
-        dueDate: null,
-        isRequired: true,
-        createdBy: actor.id,
-      })
-      activityByDay.set(day.dayNumber, { id: Number(res.insertId), maxScore: 10 })
-    }
-  }
-
-  // Fetch existing student records for these activities to preserve any custom answers/remarks/scores
-  const weekActivityIds = Array.from(activityByDay.values()).map((a) => a.id)
-  const existingRecords =
-    weekActivityIds.length > 0
-      ? await db
-          .select()
-          .from(lifeclassActivityRecords)
-          .where(inArray(lifeclassActivityRecords.activityId, weekActivityIds))
-      : []
-
-  const existingRecordMap = new Map(
-    existingRecords.map((r) => [`${r.activityId}:${r.studentId}`, r]),
+  // Bible Reading and Prayer are only touched when the page sends them, so a part it leaves out
+  // keeps whatever is already recorded.
+  const sentParts = WORKBOOK_PARTS.filter((part) =>
+    entries.some((entry) => entry.days.some((day) => dayValue(day, part) !== undefined)),
   )
 
   const now = new Date()
-  let totalChecked = 0
-  let totalSlots = 0
+  const { totalChecked, totalSlots, activityIdsByDay } = await db.transaction(async (tx) => {
+    // One save at a time per class, so two leaders can't both create the same week's activities.
+    const [batch] = await tx
+      .select({ id: lifeclassBatches.id })
+      .from(lifeclassBatches)
+      .where(eq(lifeclassBatches.id, batchId))
+      .for('update')
+    if (!batch) throw createError({ statusCode: 404, statusMessage: 'LifeClass batch not found.' })
 
-  for (const entry of parsed.data.entries) {
-    for (const dayEntry of entry.days) {
-      const actInfo = activityByDay.get(dayEntry.dayNumber)
-      if (!actInfo) continue
+    const loadActivities = () =>
+      tx
+        .select()
+        .from(lifeclassActivities)
+        .where(
+          and(
+            eq(lifeclassActivities.batchId, batchId),
+            inArray(lifeclassActivities.dayNumber, dayNumbers),
+          ),
+        )
+        .orderBy(asc(lifeclassActivities.id))
 
-      totalSlots += 1
-      if (dayEntry.checked) totalChecked += 1
+    let activities = findWorkbookActivities(await loadActivities())
 
-      const prev = existingRecordMap.get(`${actInfo.id}:${entry.studentId}`)
-      const nextStatus = dayEntry.checked ? 'checked' : 'pending'
-      // Checked awards full points (preserving any custom non-zero score if already entered).
-      // Unchecked inside a saved week records 0 so incomplete days accurately reflect in Grade %.
-      const nextScore = dayEntry.checked
-        ? prev && prev.score !== null && prev.score > 0
-          ? prev.score
-          : actInfo.maxScore
-        : 0
+    // Create any missing book activities for this class. Devotion goes first.
+    const missing = sentParts.flatMap((part) =>
+      weekCurriculumDays
+        .filter((day) => !activities[part].has(day.dayNumber))
+        .map((day) => ({
+          batchId,
+          weekNumber: day.weekNumber,
+          dayNumber: day.dayNumber,
+          ...describeActivity(part, day),
+          maxScore: 10,
+          dueDate: null,
+          isRequired: true,
+          createdBy: actor.id,
+        })),
+    )
+    if (missing.length > 0) {
+      await tx.insert(lifeclassActivities).values(missing)
+      activities = findWorkbookActivities(await loadActivities())
+    }
 
-      await db
-        .insert(lifeclassActivityRecords)
-        .values({
-          activityId: actInfo.id,
-          studentId: entry.studentId,
-          status: nextStatus,
-          answerText: prev?.answerText ?? null,
-          score: nextScore,
-          checkedBy: actor.id,
-          checkedAt: now,
-          remarks: prev?.remarks ?? null,
-        })
-        .onDuplicateKeyUpdate({
-          set: {
-            status: nextStatus,
-            score: nextScore,
+    // Existing records, to keep custom scores and days still under review
+    const activityIds = sentParts.flatMap((part) =>
+      [...activities[part].values()].map((act) => act.id),
+    )
+    const existingRecords = await tx
+      .select()
+      .from(lifeclassActivityRecords)
+      .where(inArray(lifeclassActivityRecords.activityId, activityIds))
+    const existingRecordMap = new Map(
+      existingRecords.map((r) => [`${r.activityId}:${r.studentId}`, r]),
+    )
+
+    let totalChecked = 0
+    let totalSlots = 0
+    const records: (typeof lifeclassActivityRecords.$inferInsert)[] = []
+    const baptismReadyIds: number[] = []
+
+    for (const entry of entries) {
+      for (const day of entry.days) {
+        for (const part of sentParts) {
+          const checked = dayValue(day, part)
+          const act = activities[part].get(day.dayNumber)
+          if (checked === undefined || !act) continue
+
+          totalSlots += 1
+          if (checked) totalChecked += 1
+
+          const prev = existingRecordMap.get(`${act.id}:${entry.studentId}`)
+
+          // An unchecked day may already be under review from the detailed scores form.
+          // Leave that record alone so a whole-week save never wipes its status or partial score.
+          if (!checked && (prev?.status === 'submitted' || prev?.status === 'needs_revision')) {
+            continue
+          }
+
+          records.push({
+            activityId: act.id,
+            studentId: entry.studentId,
+            status: checked ? 'checked' : 'pending',
+            // Checked awards full points (preserving any custom non-zero score if already entered).
+            // Unchecked inside a saved week records 0 so incomplete days accurately reflect in Grade %.
+            score: checked ? prev?.score || act.maxScore : 0,
             checkedBy: actor.id,
             checkedAt: now,
-          },
-        })
+          })
 
-      // Auto-sync Day 62 Water Baptism Readiness Checklist!
-      if (dayEntry.dayNumber === 62 && dayEntry.checked) {
-        await db
-          .update(lifeclassStudents)
-          .set({ baptismReady: true })
-          .where(eq(lifeclassStudents.id, entry.studentId))
+          // Auto-sync Day 62 Water Baptism Readiness Checklist!
+          if (part === 'devotion' && day.dayNumber === 62 && checked) {
+            baptismReadyIds.push(entry.studentId)
+          }
+        }
       }
     }
-  }
 
-  await db.insert(lifeclassUpdates).values({
-    batchId,
-    authorId: actor.id,
-    updateType: 'activity',
-    title: `Week ${weekNumber} Workbook Checked`,
-    body: `${totalChecked} of ${totalSlots} daily workbook lessons checked across ${parsed.data.entries.length} students by ${actor.fullName}.`,
+    // Answers and remarks are left out of the update, so they stay as they were.
+    for (let i = 0; i < records.length; i += 500) {
+      await tx
+        .insert(lifeclassActivityRecords)
+        .values(records.slice(i, i + 500))
+        .onDuplicateKeyUpdate({
+          set: {
+            status: sql`values(status)`,
+            score: sql`values(score)`,
+            checkedBy: sql`values(checked_by)`,
+            checkedAt: sql`values(checked_at)`,
+          },
+        })
+    }
+
+    if (baptismReadyIds.length > 0) {
+      await tx
+        .update(lifeclassStudents)
+        .set({ baptismReady: true })
+        .where(inArray(lifeclassStudents.id, baptismReadyIds))
+    }
+
+    await tx.insert(lifeclassUpdates).values({
+      batchId,
+      authorId: actor.id,
+      updateType: 'activity',
+      title: `Week ${weekNumber} Workbook Checked`,
+      body: `${totalChecked} of ${totalSlots} workbook boxes checked across ${entries.length} students by ${actor.fullName}.`,
+    })
+
+    const activityIdsByDay: Record<number, number> = {}
+    for (const [dayNumber, act] of activities.devotion) activityIdsByDay[dayNumber] = act.id
+
+    return { totalChecked, totalSlots, activityIdsByDay }
   })
-
-  const activityIdsByDay: Record<number, number> = {}
-  for (const [dayNum, info] of activityByDay.entries()) {
-    activityIdsByDay[dayNum] = info.id
-  }
 
   return {
     ok: true,

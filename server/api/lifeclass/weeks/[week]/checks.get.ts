@@ -1,5 +1,10 @@
 import { asc, eq, inArray } from 'drizzle-orm'
 import { requireRoles } from '../../../../utils/auth'
+import {
+  WORKBOOK_PARTS,
+  findWorkbookActivities,
+  isWorkbookRecorded,
+} from '../../../../utils/lifeclassWorkbook'
 import { getDb } from '../../../../db'
 import {
   adminUsers,
@@ -13,7 +18,9 @@ import type {
   LifeClassActivityRecordStatus,
   LifeClassStudent,
   LifeClassWeekChecksPayload,
+  LifeClassWeekDayCheck,
   LifeClassWeekSummary,
+  LifeClassWorkbookPart,
 } from '../../../../../shared/types/admin'
 
 export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayload> => {
@@ -63,18 +70,26 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
 
   const userMap = new Map(users.map((u) => [u.id, u.fullName]))
 
-  // Map dayNumber -> first matching book activity in this batch
-  const activityByDay = new Map<number, (typeof activities)[number]>()
-  for (const act of activities) {
-    if (act.dayNumber !== null && !activityByDay.has(act.dayNumber)) {
-      activityByDay.set(act.dayNumber, act)
-    }
-  }
+  const bookActivities = findWorkbookActivities(activities)
 
   // Index records by `${activityId}:${studentId}`
   const recordMap = new Map<string, (typeof records)[number]>()
   for (const r of records) {
     recordMap.set(`${r.activityId}:${r.studentId}`, r)
+  }
+
+  function findRecord(part: LifeClassWorkbookPart, dayNumber: number, studentId: number) {
+    const act = bookActivities[part].get(dayNumber)
+    return act ? recordMap.get(`${act.id}:${studentId}`) : undefined
+  }
+
+  // A week saved before Bible Reading and Prayer existed has all its devotions recorded and
+  // nothing for the other parts. Those parts stay out of the grade until a box is ticked.
+  function findUncountedParts(weekDays: typeof allDays, studentId: number): LifeClassWorkbookPart[] {
+    const isRecorded = (part: LifeClassWorkbookPart) => (d: (typeof allDays)[number]) =>
+      isWorkbookRecorded(findRecord(part, d.dayNumber, studentId))
+    if (weekDays.length === 0 || !weekDays.every(isRecorded('devotion'))) return []
+    return WORKBOOK_PARTS.filter((part) => !weekDays.some(isRecorded(part)))
   }
 
   // Group curriculum days by week 1..9
@@ -90,16 +105,17 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
     const wDays = daysByWeek.get(w) || []
     const first = wDays[0]
     const last = wDays[wDays.length - 1]
-    let savedDaysCount = 0
+    const savedDaysCount = wDays.filter((d) => bookActivities.devotion.has(d.dayNumber)).length
     let checkedCount = 0
+    let possibleCount = 0
 
-    for (const d of wDays) {
-      const act = activityByDay.get(d.dayNumber)
-      if (act) {
-        savedDaysCount += 1
-        for (const st of students) {
-          const rec = recordMap.get(`${act.id}:${st.id}`)
-          if (rec?.status === 'checked') checkedCount += 1
+    for (const st of students) {
+      const uncounted = findUncountedParts(wDays, st.id)
+      for (const part of WORKBOOK_PARTS) {
+        if (uncounted.includes(part)) continue
+        possibleCount += wDays.length
+        for (const d of wDays) {
+          if (findRecord(part, d.dayNumber, st.id)?.status === 'checked') checkedCount += 1
         }
       }
     }
@@ -115,7 +131,7 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
       startDay: first?.dayNumber ?? (w - 1) * 7 + 1,
       endDay: last?.dayNumber ?? w * 7,
       checkedCount,
-      possibleCount: students.length * (wDays.length || 7),
+      possibleCount,
       savedDaysCount,
       customActivitiesCount,
     })
@@ -125,7 +141,7 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
   const selectedMeta = weeksSummary.find((w) => w.weekNumber === weekNumber)!
 
   const days = selectedWeekDays.map((d) => {
-    const act = activityByDay.get(d.dayNumber)
+    const act = bookActivities.devotion.get(d.dayNumber)
     return {
       dayNumber: d.dayNumber,
       weekNumber: d.weekNumber,
@@ -138,6 +154,22 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
     }
   })
 
+  function dayChecks(part: LifeClassWorkbookPart, studentId: number): LifeClassWeekDayCheck[] {
+    return selectedWeekDays.map((d) => {
+      const rec = findRecord(part, d.dayNumber, studentId)
+      const status = (rec?.status || 'pending') as LifeClassActivityRecordStatus
+      return {
+        dayNumber: d.dayNumber,
+        activityId: bookActivities[part].get(d.dayNumber)?.id ?? null,
+        status,
+        checked: status === 'checked',
+        score: rec?.score ?? null,
+        answerText: rec?.answerText ?? null,
+        remarks: rec?.remarks ?? null,
+      }
+    })
+  }
+
   const studentRows = students.map((st) => ({
     student: {
       ...st,
@@ -145,19 +177,10 @@ export default defineEventHandler(async (event): Promise<LifeClassWeekChecksPayl
       status: st.status as LifeClassStudent['status'],
       createdAt: st.createdAt instanceof Date ? st.createdAt.toISOString() : String(st.createdAt),
     } as LifeClassStudent,
-    days: days.map((d) => {
-      const rec = d.activityId ? recordMap.get(`${d.activityId}:${st.id}`) : undefined
-      const status = (rec?.status || 'pending') as LifeClassActivityRecordStatus
-      return {
-        dayNumber: d.dayNumber,
-        activityId: d.activityId,
-        status,
-        checked: status === 'checked',
-        score: rec?.score ?? null,
-        answerText: rec?.answerText ?? null,
-        remarks: rec?.remarks ?? null,
-      }
-    }),
+    days: dayChecks('devotion', st.id),
+    bible: dayChecks('bible', st.id),
+    prayer: dayChecks('prayer', st.id),
+    uncountedParts: findUncountedParts(selectedWeekDays, st.id),
   }))
 
   const customActivities: LifeClassActivity[] = activities

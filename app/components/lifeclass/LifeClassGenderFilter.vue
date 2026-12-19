@@ -26,7 +26,7 @@ const options = computed(() => [
   <div
     role="group"
     aria-label="Filter students by gender"
-    class="inline-flex rounded-[4px] border border-white/15 bg-[#111111] p-0.5"
+    class="inline-flex rounded-[4px] border border-white/15 bg-[#111111]"
   >
     <button
       v-for="opt in options"
@@ -34,7 +34,7 @@ const options = computed(() => [
       type="button"
       :aria-pressed="selected === opt.id"
       :class="[
-        'rounded-[3px] px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] transition cursor-pointer',
+        'h-11 rounded-[3px] px-3 text-xs font-extrabold tabular-nums cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand',
         selected === opt.id ? 'bg-brand text-ink' : 'text-white/65 hover:text-white',
       ]"
       @click="selected = opt.id"
