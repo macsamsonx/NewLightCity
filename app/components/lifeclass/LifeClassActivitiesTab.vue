@@ -4,11 +4,13 @@ import type {
   LifeClassActivityRecord,
   LifeClassActivityRecordStatus,
   LifeClassStudent,
+  LifeClassStudentGender,
   LifeClassWeekChecksPayload,
   LifeClassWeekDaySlot,
 } from '../../../shared/types/admin'
 import AdminModal from '../admin/AdminModal.vue'
 import AdminActionMenu, { type AdminActionMenuItem } from '../admin/AdminActionMenu.vue'
+import LifeClassGenderFilter from './LifeClassGenderFilter.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -66,6 +68,14 @@ interface MatrixRow {
   checkedDays: boolean[]
 }
 const matrixRows = ref<MatrixRow[]>([])
+
+const genderFilter = ref<'all' | LifeClassStudentGender>('all')
+const matrixStudents = computed(() => matrixRows.value.map((row) => row.student))
+const visibleRows = computed(() =>
+  genderFilter.value === 'all'
+    ? matrixRows.value
+    : matrixRows.value.filter((row) => row.student.gender === genderFilter.value),
+)
 
 // Day Guide Modal
 const inspectedDayNumber = ref<number | null>(null)
@@ -141,6 +151,13 @@ watch(
 )
 
 watch(
+  () => props.batchId,
+  () => {
+    genderFilter.value = 'all'
+  },
+)
+
+watch(
   () => [props.batchId, selectedWeek.value] as const,
   () => {
     inspectedDayNumber.value = null
@@ -167,10 +184,15 @@ function toggleStudentAll7(row: MatrixRow) {
 
 function checkAllStudentsWeek() {
   if (!props.canManageActivities) return
-  for (const row of matrixRows.value) {
+  for (const row of visibleRows.value) {
     row.checkedDays = row.checkedDays.map(() => true)
   }
   dirty.value = true
+}
+
+function hasUnsavedChecks(row: MatrixRow): boolean {
+  const saved = weekData.value?.students.find((s) => s.student.id === row.student.id)
+  return row.checkedDays.some((checked, idx) => checked !== Boolean(saved?.days[idx]?.checked))
 }
 
 function rowCheckedCount(row: MatrixRow): number {
@@ -183,11 +205,17 @@ function rowPercent(row: MatrixRow): number {
 }
 
 async function saveWeekChecks() {
-  if (!props.batchId || !weekData.value || matrixRows.value.length === 0) return
+  if (!props.batchId || !weekData.value || visibleRows.value.length === 0) return
   savingWeek.value = true
   try {
     const daysMeta = weekData.value.days
-    const entries = matrixRows.value.map((row) => ({
+    // Saving an unchecked day records a score of 0, so students hidden by the gender
+    // filter are only saved if someone actually edited them.
+    const visibleIds = new Set(visibleRows.value.map((row) => row.student.id))
+    const toSave = matrixRows.value.filter(
+      (row) => visibleIds.has(row.student.id) || hasUnsavedChecks(row),
+    )
+    const entries = toSave.map((row) => ({
       studentId: row.student.id,
       days: daysMeta.map((d, idx) => ({
         dayNumber: d.dayNumber,
@@ -525,7 +553,7 @@ defineExpose({ loadWeek })
               </div>
 
               <div
-                v-if="canManageActivities && matrixRows.length > 0"
+                v-if="canManageActivities && visibleRows.length > 0"
                 class="flex flex-wrap items-center gap-2"
               >
                 <button
@@ -533,7 +561,11 @@ defineExpose({ loadWeek })
                   class="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.1em] text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
                   @click="checkAllStudentsWeek"
                 >
-                  Check All (7 Days)
+                  {{
+                    genderFilter === 'all'
+                      ? 'Check All (7 Days)'
+                      : `Check All ${genderFilter} (7 Days)`
+                  }}
                 </button>
                 <button
                   type="button"
@@ -578,8 +610,27 @@ defineExpose({ loadWeek })
               Enroll students in this batch first to check their weekly workbook lessons.
             </p>
 
+            <!-- Gender Filter -->
+            <div v-else class="mt-5 flex flex-wrap items-center gap-3">
+              <LifeClassGenderFilter v-model="genderFilter" :students="matrixStudents" />
+              <p
+                v-if="canManageActivities && genderFilter !== 'all' && visibleRows.length > 0"
+                class="text-xs text-white/55"
+              >
+                Save records the {{ genderFilter }} students, plus any changes you made to others.
+              </p>
+            </div>
+
+            <p
+              v-if="matrixRows.length > 0 && visibleRows.length === 0"
+              class="mt-5 rounded-[4px] border border-white/10 bg-black/40 p-6 text-sm text-white/55"
+            >
+              No {{ genderFilter }} students in this batch. Set a student's gender in the Students
+              tab.
+            </p>
+
             <!-- STUDENT × 7-DAY MATRIX TABLE (Zero Jump) -->
-            <div v-else class="mt-5 overflow-x-auto rounded-[4px] border border-white/10">
+            <div v-if="visibleRows.length > 0" class="mt-5 overflow-x-auto rounded-[4px] border border-white/10">
               <table class="w-full min-w-[680px] border-collapse text-left text-xs">
                 <thead>
                   <tr class="border-b border-white/10 bg-black/40 text-[10px] font-extrabold uppercase tracking-[0.12em] text-white/55">
@@ -604,7 +655,7 @@ defineExpose({ loadWeek })
                 </thead>
                 <tbody class="divide-y divide-white/8">
                   <tr
-                    v-for="row in matrixRows"
+                    v-for="row in visibleRows"
                     :key="row.student.id"
                     class="hover:bg-white/[0.02]"
                   >

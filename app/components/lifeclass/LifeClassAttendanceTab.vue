@@ -4,7 +4,9 @@ import type {
   LifeClassAttendanceStatus,
   LifeClassSession,
   LifeClassStudent,
+  LifeClassStudentGender,
 } from '../../../shared/types/admin'
+import LifeClassGenderFilter from './LifeClassGenderFilter.vue'
 
 const props = defineProps<{
   batchId: number | null
@@ -23,12 +25,19 @@ const records = ref<LifeClassAttendanceRecord[]>([])
 const selectedSessionId = ref<number | null>(null)
 const loading = ref(false)
 const saving = ref(false)
+const genderFilter = ref<'all' | LifeClassStudentGender>('all')
 
 const draftStatus = reactive<Record<number, LifeClassAttendanceStatus>>({})
 const draftRemarks = reactive<Record<number, string>>({})
 
 const selectedSession = computed(
   () => sessions.value.find((s) => s.id === selectedSessionId.value) || null,
+)
+
+const visibleStudents = computed(() =>
+  genderFilter.value === 'all'
+    ? students.value
+    : students.value.filter((s) => s.gender === genderFilter.value),
 )
 
 function extractError(err: unknown, fallback: string): string {
@@ -84,20 +93,41 @@ async function loadAttendance() {
   }
 }
 
-watch(() => props.batchId, loadAttendance, { immediate: true })
+watch(
+  () => props.batchId,
+  () => {
+    genderFilter.value = 'all'
+    loadAttendance()
+  },
+  { immediate: true },
+)
 watch(selectedSessionId, hydrateDraftForSession)
 
 function markAll(status: LifeClassAttendanceStatus) {
-  for (const s of students.value) {
+  for (const s of visibleStudents.value) {
     draftStatus[s.id] = status
   }
 }
 
+function hasUnsavedEdit(studentId: number): boolean {
+  const saved = records.value.find(
+    (r) => r.sessionId === selectedSessionId.value && r.studentId === studentId,
+  )
+  return (
+    draftStatus[studentId] !== (saved?.status || 'present') ||
+    (draftRemarks[studentId] || '') !== (saved?.remarks || '')
+  )
+}
+
 async function saveAttendance() {
-  if (!props.batchId || !selectedSessionId.value || students.value.length === 0) return
+  if (!props.batchId || !selectedSessionId.value || visibleStudents.value.length === 0) return
   saving.value = true
   try {
-    const entries = students.value.map((s) => ({
+    // Unrecorded students default to "present", so students hidden by the gender filter
+    // are only saved if someone actually edited them.
+    const visibleIds = new Set(visibleStudents.value.map((s) => s.id))
+    const toSave = students.value.filter((s) => visibleIds.has(s.id) || hasUnsavedEdit(s.id))
+    const entries = toSave.map((s) => ({
       studentId: s.id,
       status: draftStatus[s.id] || 'present',
       remarks: draftRemarks[s.id] || '',
@@ -225,13 +255,17 @@ defineExpose({ loadAttendance })
               </p>
             </div>
 
-            <div v-if="canTakeAttendance && students.length > 0" class="flex flex-wrap gap-2">
+            <div v-if="canTakeAttendance && visibleStudents.length > 0" class="flex flex-wrap gap-2">
               <button
                 type="button"
                 class="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.1em] text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
                 @click="markAll('present')"
               >
-                Mark All Present
+                {{
+                  genderFilter === 'all'
+                    ? 'Mark All Present'
+                    : `Mark All ${genderFilter} Present`
+                }}
               </button>
               <button
                 type="button"
@@ -251,10 +285,31 @@ defineExpose({ loadAttendance })
             Enroll students in this batch first to take attendance.
           </p>
 
+          <!-- Gender Filter -->
+          <div v-if="students.length > 0" class="mt-5 flex flex-wrap items-center gap-3">
+            <LifeClassGenderFilter v-model="genderFilter" :students="students" />
+            <p
+              v-if="canTakeAttendance && genderFilter !== 'all' && visibleStudents.length > 0"
+              class="text-xs text-white/55"
+            >
+              Save records the {{ genderFilter }} students, plus any changes you made to others.
+            </p>
+          </div>
+
+          <p
+            v-if="students.length > 0 && visibleStudents.length === 0"
+            class="mt-5 rounded-[4px] border border-white/10 bg-black/40 p-6 text-sm text-white/55"
+          >
+            No {{ genderFilter }} students in this batch. Set a student's gender in the Students tab.
+          </p>
+
           <!-- Roll-Call Rows -->
-          <div v-else class="mt-5 divide-y divide-white/10 border-t border-white/10">
+          <div
+            v-if="visibleStudents.length > 0"
+            class="mt-5 divide-y divide-white/10 border-t border-white/10"
+          >
             <div
-              v-for="st in students"
+              v-for="st in visibleStudents"
               :key="st.id"
               class="flex flex-col justify-between gap-3 py-3.5 md:flex-row md:items-center"
             >
